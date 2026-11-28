@@ -18,9 +18,15 @@ git clone <remote> ~/dotfiles
 ~/dotfiles/install.sh           # link it
 ```
 
-Rerun `install.sh` on each machine (Mac and WSL2) after pulling. It makes
-`~/.claude/settings.json` a link to `claude-settings.json`, so move personal
-settings into that file first.
+Rerun `install.sh` on each machine after pulling. On WSL2, inside the WSL2
+shell:
+
+```sh
+git clone https://github.com/scoizzle/dotfiles ~/dotfiles && ~/dotfiles/install.sh
+```
+
+It makes `~/.claude/settings.json` a link to `claude-settings.json`, so move
+personal settings into that file first.
 
 Anything already at a destination, a link included, is moved to
 `~/.config/dotfiles-backup-<stamp>/`, never deleted; dangling links into this
