@@ -26,6 +26,7 @@ Weigh every significant decision, change or proposal against these.
 ## Changes
 
 - Work on a branch, never the default. Stage only the paths you touched.
+- When Scot corrects you, append one line to `memory/pending.md`: date · project · what went wrong · rule.
 - A behavior change starts from a failing test: red, then green, with the
   command and exit code. Never delete, skip or weaken a test to pass.
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments

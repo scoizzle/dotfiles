@@ -26,6 +26,14 @@ jobs:
         run: sh test/agent-headroom.sh
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
+      - name: memory/pending.md is one correction per line
+        run: |
+          set -eu
+          while IFS= read -r line; do
+            case $line in ''|'#'*) continue ;; esac
+            printf '%s\n' "$line" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} · .+ · .+ · .+$' || { echo "bad record: $line"; exit 1; }
+            test "${#line}" -le 140 || { echo "over 140: $line"; exit 1; }
+          done < memory/pending.md
 
   installer:
     name: installer / ${{ matrix.os }}
@@ -49,6 +57,7 @@ jobs:
             test "$(readlink "$home/${p%%:*}")" = "$repo/${p#*:}" || { echo "not linked: ${p%%:*}"; exit 1; }
           done
           test "$(readlink "$home/.claude/settings.json")" = "$repo/claude-settings.json" || { echo "not linked: .claude/settings.json"; exit 1; }
+          test "$(readlink "$home/.config/opencode/memory")" = "$repo/memory" || { echo "not linked: .config/opencode/memory"; exit 1; }
           for d in skills/*/; do
             n="$(basename "$d")"
             test "$(readlink "$home/.config/opencode/skills/$n")" = "$repo/skills/$n" || { echo "not linked: .config/opencode/skills/$n"; exit 1; }
