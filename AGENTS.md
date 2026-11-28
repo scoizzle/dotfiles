@@ -70,9 +70,6 @@ that file.
 
 Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go. No Opus.
 
-No `/swarm`, `/arena` or `/interrogate` (pstack commands) without my say-so. If
-pstack is configured, use budget small/medium with one-entry panels.
-
 A brief stands alone: that first line, goal and out of scope, repo and commit,
 allowed paths, and acceptance as commands with expected exit codes, including
 a test that fails before the change. The child reports its SHA and each

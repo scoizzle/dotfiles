@@ -40,7 +40,9 @@ jobs:
           set -eu
           repo="$(pwd -P)"
           home="$(mktemp -d)"
-          mkdir -p "$home/.claude/skills/someone-elses"
+          mkdir -p "$home/.claude/skills/someone-elses" "$home/elsewhere/skill"
+          ln -s "$repo/skills/run-tests" "$home/.claude/skills/run-tests"
+          ln -s "$home/elsewhere/skill" "$home/.claude/skills/foreign"
           echo old > "$home/.claude/CLAUDE.md"
           HOME="$home" FORCE=1 ./install.sh
           for p in .config/opencode/AGENTS.md:AGENTS.md .config/opencode/opencode.json:opencode.json .claude/CLAUDE.md:AGENTS.md; do
@@ -49,10 +51,10 @@ jobs:
           test "$(readlink "$home/.claude/settings.json")" = "$repo/claude-settings.json" || { echo "not linked: .claude/settings.json"; exit 1; }
           for d in skills/*/; do
             n="$(basename "$d")"
-            for dst in .config/opencode/skills .claude/skills; do
-              test "$(readlink "$home/$dst/$n")" = "$repo/skills/$n" || { echo "not linked: $dst/$n"; exit 1; }
-            done
+            test "$(readlink "$home/.config/opencode/skills/$n")" = "$repo/skills/$n" || { echo "not linked: .config/opencode/skills/$n"; exit 1; }
           done
+          test ! -L "$home/.claude/skills/run-tests"
+          test "$(readlink "$home/.claude/skills/foreign")" = "$home/elsewhere/skill"
           test -d "$home/.claude/skills/someone-elses" && test ! -L "$home/.claude/skills/someone-elses"
           ls "$home"/.config/dotfiles-backup-*/.claude/CLAUDE.md
           HOME="$home" ./install.sh --check
@@ -61,14 +63,14 @@ jobs:
           set -eu
           home="$(mktemp -d)"
           err="$(mktemp)"
-          mkdir -p "$home/.claude/skills/run-tests"
-          echo mine > "$home/.claude/skills/run-tests/SKILL.md"
+          mkdir -p "$home/.claude/CLAUDE.md"
+          echo mine > "$home/.claude/CLAUDE.md/notes"
           rc=0; HOME="$home" FORCE=1 ./install.sh 2>"$err" || rc=$?
           cat "$err"
           test "$rc" -eq 4
           grep -q "real directory" "$err"
-          test ! -L "$home/.claude/skills/run-tests"
-          test "$(cat "$home/.claude/skills/run-tests/SKILL.md")" = mine
+          test ! -L "$home/.claude/CLAUDE.md"
+          test "$(cat "$home/.claude/CLAUDE.md/notes")" = mine
           test ! -e "$home/.config/opencode"
           if ls -d "$home"/.config/dotfiles-backup-* 2>/dev/null; then echo "a backup was made"; exit 1; fi
           rc=0; HOME="$home" ./install.sh --check 2>"$err" || rc=$?

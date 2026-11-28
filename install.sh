@@ -1,5 +1,5 @@
 #!/bin/sh
-# Link this repo's agent config into Claude Code and opencode.
+# Link this repo's agent config into OpenCode, and the rules into Claude Code.
 #
 #   ./install.sh          link (a file or link already there is moved to a backup)
 #   ./install.sh --check  show what would change; exit 1 if anything would,
@@ -8,7 +8,10 @@
 # AGENTS.md     -> ~/.config/opencode/AGENTS.md and ~/.claude/CLAUDE.md
 # opencode.json -> ~/.config/opencode/opencode.json
 # claude-settings.json -> ~/.claude/settings.json
-# skills/<n>    -> ~/.config/opencode/skills/<n> and ~/.claude/skills/<n>
+# skills/<n>    -> ~/.config/opencode/skills/<n>
+# T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
+# stay linked there; skills belong to OpenCode, and links this repo put in
+# ~/.claude/skills before are removed on rerun.
 # ~/.claude is used only when it exists (Claude Code is installed).
 # A real directory at a destination is never moved; install refuses (exit 4).
 set -eu
@@ -47,9 +50,6 @@ for d in "$repo"/skills/*/; do
   [ -f "$d/SKILL.md" ] || continue
   # a linked skills folder is replaced wholesale by realdir; skip its contents
   if [ ! -L "$oc/skills" ]; then refuse "$oc/skills/$n"; fi
-  if [ -d "$HOME/.claude" ] && [ ! -L "$HOME/.claude/skills" ]; then
-    refuse "$HOME/.claude/skills/$n"
-  fi
 done
 if [ -d "$HOME/.claude" ]; then refuse "$HOME/.claude/CLAUDE.md"; refuse "$HOME/.claude/settings.json"; fi
 [ "$refused" -eq 0 ] || exit 4
@@ -88,14 +88,15 @@ link() { # link <repo path> <destination>
   echo "linked $dst"
 }
 
-prune() { # remove links in folder $1 that point into this repo at something gone
+prune() { # remove links in folder $1 that point into this repo at something gone,
+          # or every such link when $2 is all
   [ -d "$1" ] || return 0
   for l in "$1"/*; do
     [ -L "$l" ] || continue
     case "$(readlink "$l")" in "$repo"/*) ;; *) continue ;; esac
-    [ -e "$l" ] && continue
+    [ "${2:-}" = all ] || [ ! -e "$l" ] || continue
     drift=1
-    if [ "$check" -eq 1 ]; then echo "would remove the dangling link $l"; else rm -- "$l"; echo "removed $l"; fi
+    if [ "$check" -eq 1 ]; then echo "would remove the link $l"; else rm -- "$l"; echo "removed $l"; fi
   done
 }
 
@@ -117,7 +118,7 @@ skills_into "$oc/skills"
 if [ -d "$HOME/.claude" ]; then
   link AGENTS.md "$HOME/.claude/CLAUDE.md"
   link claude-settings.json "$HOME/.claude/settings.json"
-  skills_into "$HOME/.claude/skills"
+  prune "$HOME/.claude/skills" all
 fi
 
 if [ "$check" -eq 1 ] && [ "$drift" -eq 1 ]; then
