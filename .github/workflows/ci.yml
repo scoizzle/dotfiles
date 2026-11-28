@@ -26,14 +26,6 @@ jobs:
         run: sh test/agent-headroom.sh
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
-      - name: memory/pending.md is one correction per line
-        run: |
-          set -eu
-          while IFS= read -r line; do
-            case $line in ''|'#'*) continue ;; esac
-            printf '%s\n' "$line" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} · .+ · .+ · .+$' || { echo "bad record: $line"; exit 1; }
-            test "${#line}" -le 140 || { echo "over 140: $line"; exit 1; }
-          done < memory/pending.md
 
   installer:
     name: installer / ${{ matrix.os }}

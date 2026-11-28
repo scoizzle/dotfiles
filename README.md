@@ -47,5 +47,6 @@ Add something back only when you miss it, and say what happened that made you
 miss it. The previous setup is in git history and the `v2-full-2026-11-24` tag.
 
 Promote a line from `memory/pending.md` by moving it into `AGENTS.md`, adding a
-`LESSONS.md` row and deleting the pending line. `install.sh` links `memory/` to
+`LESSONS.md` row and deleting the pending line; lines stay uncommitted in
+`~/dotfiles` until promoted. `install.sh` links `memory/` to
 `~/.config/opencode/memory/`; dossier can import it later as an index.
