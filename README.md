@@ -6,6 +6,7 @@ My agent config for OpenCode, run through T3 Code.
 | --- | --- |
 | `AGENTS.md` | The instructions every agent loads. |
 | `LESSONS.md` | Rules that cost something to learn, with the evidence and what enforces them. |
+| `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
 | `opencode.json` | The Roslynk MCP server for OpenCode, plus its default and small models. |
 | `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
@@ -44,3 +45,8 @@ Claude reviews use whatever user-scope MCP servers you registered yourself.
 
 Add something back only when you miss it, and say what happened that made you
 miss it. The previous setup is in git history and the `v2-full-2026-11-24` tag.
+
+Promote a line from `memory/pending.md` by moving it into `AGENTS.md`, adding a
+`LESSONS.md` row and deleting the pending line; lines stay uncommitted in
+`~/dotfiles` until promoted. `install.sh` links `memory/` to
+`~/.config/opencode/memory/`; dossier can import it later as an index.

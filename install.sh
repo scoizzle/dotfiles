@@ -7,6 +7,7 @@
 #
 # AGENTS.md     -> ~/.config/opencode/AGENTS.md and ~/.claude/CLAUDE.md
 # opencode.json -> ~/.config/opencode/opencode.json
+# memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
 # skills/<n>    -> ~/.config/opencode/skills/<n>
 # T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
@@ -45,6 +46,7 @@ refuse() { # a real folder at $1 is never moved out of the way
 }
 refuse "$oc/AGENTS.md"
 refuse "$oc/opencode.json"
+refuse "$oc/memory"
 for d in "$repo"/skills/*/; do
   n=$(basename -- "$d")
   [ -f "$d/SKILL.md" ] || continue
@@ -113,6 +115,7 @@ skills_into() { # skills_into <skills folder>
 realdir "$oc"
 link AGENTS.md "$oc/AGENTS.md"
 link opencode.json "$oc/opencode.json"
+link memory "$oc/memory"
 skills_into "$oc/skills"
 
 if [ -d "$HOME/.claude" ]; then

@@ -49,6 +49,7 @@ jobs:
             test "$(readlink "$home/${p%%:*}")" = "$repo/${p#*:}" || { echo "not linked: ${p%%:*}"; exit 1; }
           done
           test "$(readlink "$home/.claude/settings.json")" = "$repo/claude-settings.json" || { echo "not linked: .claude/settings.json"; exit 1; }
+          test "$(readlink "$home/.config/opencode/memory")" = "$repo/memory" || { echo "not linked: .config/opencode/memory"; exit 1; }
           for d in skills/*/; do
             n="$(basename "$d")"
             test "$(readlink "$home/.config/opencode/skills/$n")" = "$repo/skills/$n" || { echo "not linked: .config/opencode/skills/$n"; exit 1; }
