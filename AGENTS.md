@@ -27,8 +27,7 @@ Weigh every significant decision, change or proposal against these.
 
 - Work on a branch, never the default. Stage only the paths you touched.
 - When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
-- A behavior change starts from a failing test: red, then green, with the
-  command and exit code. Never delete, skip or weaken a test to pass.
+- Prove the change with a command and its output. Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments
   follow `leaving-pr-comments` with my GitHub login, never my name.
 - A PR you opened or took over ends the turn with `link_pull_request` then
@@ -72,10 +71,9 @@ that file.
 Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go. No Opus.
 
 A brief stands alone: that first line, goal and out of scope, repo and commit,
-allowed paths, and acceptance as commands with expected exit codes, including
-a test that fails before the change. The child reports its SHA and each
-command's exit code and output, nothing else. A report is a claim: the manager
-does not read child transcripts; a cheap child
+allowed paths, and acceptance as commands with expected exit codes. The child
+reports its SHA and each command's exit code and output, nothing else. A report
+is a claim: the manager does not read child transcripts; a cheap child
 (`opencode-go/deepseek-v4.1-flash`) re-runs the acceptance commands at the
 reported SHA in a scratch worktree, reads only the exit codes plus the last 50
 lines of each command's output, checks the diff stays in the allowed paths,
