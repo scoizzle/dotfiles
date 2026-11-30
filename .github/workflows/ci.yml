@@ -26,7 +26,6 @@ jobs:
         run: sh test/agent-headroom.sh
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
-      - uses: actions/checkout@v4
       - name: install, then --check finds nothing to change
         run: |
           set -eu
