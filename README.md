@@ -10,7 +10,6 @@ My agent config for OpenCode, run through T3 Code.
 | `opencode.json` | The Roslynk MCP server for OpenCode, plus its default and small models. |
 | `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
-| `bin/agent-headroom` | Pace check to run before fan-out; a non-zero exit means run fewer agents. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, the rules and settings into `~/.claude`. |
 
 ```sh
