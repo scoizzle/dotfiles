@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  shell:
-    name: shell / ${{ matrix.os }}
+  ci:
+    name: ci / ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -26,15 +26,6 @@ jobs:
         run: sh test/agent-headroom.sh
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
-
-  installer:
-    name: installer / ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
       - name: install, then --check finds nothing to change
         run: |
           set -eu
