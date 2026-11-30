@@ -60,9 +60,7 @@ the exact error rather than improvising.
 
 Run at most 3 OpenCode Go children and 2 Claude threads at once. Run one full
 test suite per machine at a time; children run only the tests their change
-touches. Before any fan-out, run `bin/agent-headroom`; a non-zero exit means
-run fewer children or stop and ask me. Exit 0 with a warning means the endpoint
-or `OPENCODE_API_KEY` was unavailable; then ask instead of guessing.
+touches.
 
 Start a new thread per task. At about 300 messages, write a summary file (goal,
 state, branch/SHA, next step, open risks) and continue in a fresh thread from
