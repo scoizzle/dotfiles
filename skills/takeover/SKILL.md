@@ -21,8 +21,8 @@ PR without authorization.
 Preserve Git authorship and existing co-author trailers. Credit the original
 contributors in the PR description and link the original PR when there is one.
 If the work will be squashed, preserve human author/co-author credit in the
-merge commit too, using verified identities rather than guessed emails. Model
-attribution is not a substitute for contributor credit.
+merge commit too, using verified identities rather than guessed emails.
+Contributor credit is separate from, and never replaced by, a tool signature.
 
 Use `modernize` to update the continuation against its intended base and
 current architecture. Rework what is necessary to finish the same goal, not
