@@ -27,7 +27,7 @@ Weigh every significant decision, change or proposal against these.
 
 - Work on a branch, never the default. Stage only the paths you touched.
 - When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
-- Prove the change with a command and its output. Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
+- Prove the change with a command and its output. Guard invariants in the code; test behavior (observable outcomes at a boundary). Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments
   follow `leaving-pr-comments` with my GitHub login, never my name.
 - A PR you opened or took over ends the turn with `link_pull_request` then
@@ -86,3 +86,9 @@ with no enforcer is a rule I am trusting.
 
 Use the Roslynk MCP tools for semantic questions and edits. Load `run-tests`
 before running .NET tests.
+
+Guard arguments with the built-in `ThrowIf*` helpers; add
+`CommunityToolkit.Diagnostics` only where they fall short. Broken internal state
+throws `InvalidOperationException` or `UnreachableException`, never a
+debug-only assert. A repo enforces this by setting CA1510–CA1513 to `warning`
+in its `.editorconfig`.
