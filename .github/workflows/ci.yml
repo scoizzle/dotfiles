@@ -87,6 +87,24 @@ jobs:
             test -L "$home/.config/git"
             test ! -e "$real/ignore"
           done
+      - name: a real directory at the excludes file is refused before anything links
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          err="$(mktemp)"
+          mkdir -p "$home/.config/git/ignore"
+          echo mine > "$home/.config/git/ignore/notes"
+          rc=0; HOME="$home" ./install.sh --check 2>"$err" || rc=$?
+          cat "$err"
+          test "$rc" -eq 4
+          grep -q "would refuse" "$err"
+          rc=0; HOME="$home" FORCE=1 ./install.sh 2>"$err" || rc=$?
+          cat "$err"
+          test "$rc" -eq 4
+          test "$(cat "$home/.config/git/ignore/notes")" = mine
+          test ! -e "$home/.config/opencode"
+          test ! -e "$home/.claude"
+          if ls -d "$home"/.config/dotfiles-backup-* 2>/dev/null; then echo "a backup was made"; exit 1; fi
       - name: a real directory at a destination is refused, even with FORCE, and nothing changes
         run: |
           set -eu
