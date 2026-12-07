@@ -22,6 +22,17 @@ jobs:
         run: shellcheck -s sh install.sh
       - name: sh -n
         run: for f in install.sh; do sh -n "$f"; done
+      - name: shellcheck scripts
+        if: runner.os == 'Linux'
+        run: shellcheck -s bash scripts/*.sh
+      - name: bash -n scripts
+        run: for f in scripts/*.sh; do bash -n "$f"; done
+      - name: lessons enforcers
+        run: bash scripts/check-lessons.sh
+      - name: lessons fixtures
+        run: bash scripts/check-lessons.sh --fixtures
+      - name: verify self-test
+        run: bash scripts/verify.sh --self-test
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
       - name: install, then --check finds nothing to change
