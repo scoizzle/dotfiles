@@ -15,6 +15,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # ubuntu-latest sets this to the runner's own config dir, which would
+      # escape every mktemp HOME below; empty means "use $HOME/.config".
+      XDG_CONFIG_HOME: ""
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
@@ -48,6 +52,59 @@ jobs:
           test -d "$home/.claude/skills/someone-elses" && test ! -L "$home/.claude/skills/someone-elses"
           ls "$home"/.config/dotfiles-backup-*/.claude/CLAUDE.md
           HOME="$home" ./install.sh --check
+      - name: build output and .DS_Store are ignored in every repo
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          HOME="$home" FORCE=1 ./install.sh
+          work="$(mktemp -d)"
+          git -C "$work" init -q
+          for p in bin/Debug/x.dll obj/proj/x.dll .DS_Store; do
+            HOME="$home" git -C "$work" check-ignore -v "$p" || { echo "not ignored: $p"; exit 1; }
+          done
+      - name: a set XDG_CONFIG_HOME is honored
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          xdg="$(mktemp -d)"
+          work="$(mktemp -d)"
+          git -C "$work" init -q
+          HOME="$home" XDG_CONFIG_HOME="$xdg" FORCE=1 ./install.sh >/dev/null
+          test "$(readlink "$xdg/git/ignore")" = "$(pwd -P)/gitignore"
+          HOME="$home" XDG_CONFIG_HOME="$xdg" git -C "$work" check-ignore -q bin/Debug/x.dll \
+            || { echo "not ignored with XDG_CONFIG_HOME set"; exit 1; }
+      - name: a symlinked ~/.config/git keeps git's config and credentials
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          real="$(mktemp -d)"
+          git config -f "$real/config" user.name X
+          mkdir -p "$home/.config"
+          ln -s "$real" "$home/.config/git"
+          for run in first second; do
+            HOME="$home" FORCE=1 ./install.sh
+            test "$(HOME="$home" git config --global --get user.name)" = X || { echo "user.name lost on the $run run"; exit 1; }
+            test -L "$home/.config/git"
+            test ! -e "$real/ignore"
+          done
+      - name: a real directory at the excludes file is refused before anything links
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          err="$(mktemp)"
+          mkdir -p "$home/.config/git/ignore"
+          echo mine > "$home/.config/git/ignore/notes"
+          rc=0; HOME="$home" ./install.sh --check 2>"$err" || rc=$?
+          cat "$err"
+          test "$rc" -eq 4
+          grep -q "would refuse" "$err"
+          rc=0; HOME="$home" FORCE=1 ./install.sh 2>"$err" || rc=$?
+          cat "$err"
+          test "$rc" -eq 4
+          test "$(cat "$home/.config/git/ignore/notes")" = mine
+          test ! -e "$home/.config/opencode"
+          test ! -e "$home/.claude"
+          if ls -d "$home"/.config/dotfiles-backup-* 2>/dev/null; then echo "a backup was made"; exit 1; fi
       - name: a real directory at a destination is refused, even with FORCE, and nothing changes
         run: |
           set -eu

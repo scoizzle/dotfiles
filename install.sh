@@ -9,6 +9,9 @@
 # opencode.json -> ~/.config/opencode/opencode.json
 # memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
+# gitignore     -> $XDG_CONFIG_HOME/git/ignore (~/.config/git/ignore when
+#                  unset), read by git while core.excludesFile is unset; a
+#                  symlinked folder is left alone
 # skills/<n>    -> ~/.config/opencode/skills/<n>
 # T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
 # stay linked there; skills belong to OpenCode, and links this repo put in
@@ -33,6 +36,7 @@ if [ "$check" -eq 0 ] && [ "$repo" != "$canonical" ] && [ "${FORCE:-0}" != 1 ]; 
   exit 3
 fi
 oc="$HOME/.config/opencode"
+gitdir="${XDG_CONFIG_HOME:-$HOME/.config}/git"
 refused=0
 refuse() { # a real folder at $1 is never moved out of the way
   if [ -d "$1" ] && [ ! -L "$1" ]; then
@@ -47,6 +51,8 @@ refuse() { # a real folder at $1 is never moved out of the way
 refuse "$oc/AGENTS.md"
 refuse "$oc/opencode.json"
 refuse "$oc/memory"
+# a symlinked git dir is left alone below, so its contents are none of ours
+[ -L "$gitdir" ] || refuse "$gitdir/ignore"
 for d in "$repo"/skills/*/; do
   n=$(basename -- "$d")
   [ -f "$d/SKILL.md" ] || continue
@@ -117,6 +123,20 @@ link AGENTS.md "$oc/AGENTS.md"
 link opencode.json "$oc/opencode.json"
 link memory "$oc/memory"
 skills_into "$oc/skills"
+
+# The global excludes keep build output out of every repo; git reads
+# $XDG_CONFIG_HOME/git/ignore (~/.config/git/ignore when unset) while
+# core.excludesFile is unset. That folder is sometimes a symlink into stow or
+# chezmoi, carrying git's config and credentials, so it is never moved: a link
+# there is left alone instead.
+if [ -L "$gitdir" ]; then
+  echo "note: $gitdir is a symlink; leaving it, not linking gitignore there" >&2
+else
+  [ "$check" -eq 1 ] || mkdir -p "$gitdir"
+  link gitignore "$gitdir/ignore"
+  [ -z "$(git config --global --includes --get core.excludesFile 2>/dev/null || true)" ] \
+    || echo "note: core.excludesFile is set; git may not read $gitdir/ignore" >&2
+fi
 
 if [ -d "$HOME/.claude" ]; then
   link AGENTS.md "$HOME/.claude/CLAUDE.md"
