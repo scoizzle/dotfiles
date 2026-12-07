@@ -9,9 +9,9 @@
 # opencode.json -> ~/.config/opencode/opencode.json
 # memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
-# gitignore     -> ~/.config/git/ignore, the excludes file git reads while
-#                  core.excludesFile is unset; a symlinked ~/.config/git is
-#                  left alone
+# gitignore     -> $XDG_CONFIG_HOME/git/ignore (~/.config/git/ignore when
+#                  unset), read by git while core.excludesFile is unset; a
+#                  symlinked folder is left alone
 # skills/<n>    -> ~/.config/opencode/skills/<n>
 # T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
 # stay linked there; skills belong to OpenCode, and links this repo put in
@@ -122,10 +122,11 @@ link memory "$oc/memory"
 skills_into "$oc/skills"
 
 # The global excludes keep build output out of every repo; git reads
-# ~/.config/git/ignore while core.excludesFile is unset. That folder is
-# sometimes a symlink into stow or chezmoi, carrying git's config and
-# credentials, so it is never moved: a link there is left alone instead.
-gitdir="$HOME/.config/git"
+# $XDG_CONFIG_HOME/git/ignore (~/.config/git/ignore when unset) while
+# core.excludesFile is unset. That folder is sometimes a symlink into stow or
+# chezmoi, carrying git's config and credentials, so it is never moved: a link
+# there is left alone instead.
+gitdir="${XDG_CONFIG_HOME:-$HOME/.config}/git"
 if [ -L "$gitdir" ]; then
   echo "note: $gitdir is a symlink; leaving it, not linking gitignore there" >&2
 else

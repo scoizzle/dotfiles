@@ -15,6 +15,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # ubuntu-latest sets this to the runner's own config dir, which would
+      # escape every mktemp HOME below; empty means "use $HOME/.config".
+      XDG_CONFIG_HOME: ""
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
@@ -58,6 +62,17 @@ jobs:
           for p in bin/Debug/x.dll obj/proj/x.dll .DS_Store; do
             HOME="$home" git -C "$work" check-ignore -v "$p" || { echo "not ignored: $p"; exit 1; }
           done
+      - name: a set XDG_CONFIG_HOME is honored
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          xdg="$(mktemp -d)"
+          work="$(mktemp -d)"
+          git -C "$work" init -q
+          HOME="$home" XDG_CONFIG_HOME="$xdg" FORCE=1 ./install.sh >/dev/null
+          test "$(readlink "$xdg/git/ignore")" = "$(pwd -P)/gitignore"
+          HOME="$home" XDG_CONFIG_HOME="$xdg" git -C "$work" check-ignore -q bin/Debug/x.dll \
+            || { echo "not ignored with XDG_CONFIG_HOME set"; exit 1; }
       - name: a symlinked ~/.config/git keeps git's config and credentials
         run: |
           set -eu
