@@ -9,6 +9,7 @@ My agent config for OpenCode, run through T3 Code.
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
 | `opencode.json` | The Roslynk MCP server for OpenCode, plus its default and small models. |
 | `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
+| `gitignore` | Global git excludes (`bin/`, `obj/`, `.DS_Store`), linked to `~/.config/git/ignore`. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, the rules and settings into `~/.claude`. |
 
@@ -35,6 +36,11 @@ replaced by the link). A real directory is the one exception: it is refused,
 never moved, and install exits 4 (also under `FORCE=1` or `--check`). Only the
 canonical checkout (`$DOTFILES_DIR`, default `~/dotfiles`) may install;
 `FORCE=1` overrides that on purpose.
+
+`install.sh` also links `gitignore` to `~/.config/git/ignore` and sets
+`core.excludesFile` to it only when that is unset, so `bin/`, `obj/` and
+`.DS_Store` stay out of every repo; a pointer to another file is left alone and
+reported.
 
 `install.sh` also removes the skill links an older version put in
 `~/.claude/skills`; skills are linked for OpenCode only now. Claude Code does

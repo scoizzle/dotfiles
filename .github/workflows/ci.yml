@@ -48,6 +48,16 @@ jobs:
           test -d "$home/.claude/skills/someone-elses" && test ! -L "$home/.claude/skills/someone-elses"
           ls "$home"/.config/dotfiles-backup-*/.claude/CLAUDE.md
           HOME="$home" ./install.sh --check
+      - name: build output and .DS_Store are ignored in every repo
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          HOME="$home" FORCE=1 ./install.sh
+          work="$(mktemp -d)"
+          git -C "$work" init -q
+          for p in bin/Debug/x.dll obj/proj/x.dll .DS_Store; do
+            HOME="$home" git -C "$work" check-ignore -v "$p" || { echo "not ignored: $p"; exit 1; }
+          done
       - name: a real directory at a destination is refused, even with FORCE, and nothing changes
         run: |
           set -eu
