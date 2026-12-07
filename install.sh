@@ -9,10 +9,10 @@
 # opencode.json -> ~/.config/opencode/opencode.json
 # memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
-# gitignore     -> ~/.config/git/ignore, the global excludes file
+# gitignore     -> ~/.config/git/ignore, the excludes file git reads while
+#                  core.excludesFile is unset; a symlinked ~/.config/git is
+#                  left alone
 # skills/<n>    -> ~/.config/opencode/skills/<n>
-# core.excludesFile is set to that link only when it is unset; a value
-# pointing elsewhere is left alone and reported.
 # T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
 # stay linked there; skills belong to OpenCode, and links this repo put in
 # ~/.claude/skills before are removed on rerun.
@@ -121,23 +121,16 @@ link opencode.json "$oc/opencode.json"
 link memory "$oc/memory"
 skills_into "$oc/skills"
 
-# The global excludes keep build output out of every repo. Git reads
-# ~/.config/git/ignore by default; set core.excludesFile only when unset so a
-# machine's own choice keeps winning.
-realdir "$HOME/.config/git"
-link gitignore "$HOME/.config/git/ignore"
-excludes="$HOME/.config/git/ignore"
-configured=$(git config --global --get core.excludesFile 2>/dev/null || true)
-if [ -z "$configured" ]; then
-  drift=1
-  if [ "$check" -eq 1 ]; then
-    echo "would set core.excludesFile = $excludes"
-  else
-    git config --global core.excludesFile "$excludes"
-    echo "set core.excludesFile = $excludes"
-  fi
-elif [ "$configured" != "$excludes" ]; then
-  echo "note: core.excludesFile is $configured; git will not read $excludes" >&2
+# The global excludes keep build output out of every repo; git reads
+# ~/.config/git/ignore while core.excludesFile is unset. That folder is
+# sometimes a symlink into stow or chezmoi, carrying git's config and
+# credentials, so it is never moved: a link there is left alone instead.
+gitdir="$HOME/.config/git"
+if [ -L "$gitdir" ]; then
+  echo "note: $gitdir is a symlink; leaving it, not linking gitignore there" >&2
+else
+  [ "$check" -eq 1 ] || mkdir -p "$gitdir"
+  link gitignore "$gitdir/ignore"
 fi
 
 if [ -d "$HOME/.claude" ]; then

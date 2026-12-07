@@ -58,6 +58,20 @@ jobs:
           for p in bin/Debug/x.dll obj/proj/x.dll .DS_Store; do
             HOME="$home" git -C "$work" check-ignore -v "$p" || { echo "not ignored: $p"; exit 1; }
           done
+      - name: a symlinked ~/.config/git keeps git's config and credentials
+        run: |
+          set -eu
+          home="$(mktemp -d)"
+          real="$(mktemp -d)"
+          git config -f "$real/config" user.name X
+          mkdir -p "$home/.config"
+          ln -s "$real" "$home/.config/git"
+          for run in first second; do
+            HOME="$home" FORCE=1 ./install.sh
+            test "$(HOME="$home" git config --global --get user.name)" = X || { echo "user.name lost on the $run run"; exit 1; }
+            test -L "$home/.config/git"
+            test ! -e "$real/ignore"
+          done
       - name: a real directory at a destination is refused, even with FORCE, and nothing changes
         run: |
           set -eu

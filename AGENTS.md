@@ -43,7 +43,7 @@ Weigh every significant decision, change or proposal against these.
 - Review-only threads may skip the watch but must resolve, or clearly leave
   open, every conversation they start.
 - Merging and closing a PR are my click. Ask before anything with no undo.
-- In a merge train, check main's CI on each merge commit before merging the next PR.
+- In a merge train, wait for main's CI to pass on each merge commit before merging the next PR.
 - Auth, secrets, migrations and public contracts get a fresh-context review
   from another model family before merge; with none available, stop and ask.
 
