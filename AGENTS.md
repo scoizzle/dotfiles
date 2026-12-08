@@ -29,6 +29,7 @@ Weigh every significant decision, change or proposal against these.
 - When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
 - Prove the change with a command and its output. Guard invariants in the code; test behavior (observable outcomes at a boundary). Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
 - Every brief declares its allowed paths and a diff budget; `scripts/verify.sh` is the verifier for mechanical acceptance and runs the brief's spec at base and head.
+- Bulk exact reads are bounded and self-reporting: use `scripts/find.sh`, which prints the true match count and says when it truncated. A read that needs judgement over volume may use a read-only helper returning `path:line`; a helper never writes and never spawns.
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments
   follow `leaving-pr-comments` with my GitHub login, never my name.
 - A PR you opened or took over ends the turn with `link_pull_request` then
