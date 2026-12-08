@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/check-lessons.sh --fixtures
       - name: verify self-test
         run: bash scripts/verify.sh --self-test
+      - name: find self-test
+        run: bash scripts/find.sh --self-test
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
       - name: install, then --check finds nothing to change
