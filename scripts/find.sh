@@ -54,6 +54,7 @@ self_test() {
   }
   st_pass=0
   st_fail=0
+  st_env=
 
   st_cleanup() {
     rm -rf "$st_tmp"
@@ -79,7 +80,11 @@ self_test() {
     shift # the literal --
     (
       cd "$st_dir" || exit 99
-      bash "$st_self" "$@"
+      if [ -n "$st_env" ]; then
+        env "$st_env" bash "$st_self" "$@"
+      else
+        bash "$st_self" "$@"
+      fi
     ) >"$st_tmp/out.log" 2>&1
     st_got=$?
     st_bad=0
@@ -181,6 +186,18 @@ self_test() {
   # 5. a missing pattern exits 2
   st_case 'missing pattern exits 2' 2 'usage:' 0 -- --files
 
+  # 6. the grep fallback finds the same match as rg
+  st_env='FIND_SH_NO_RG=1'
+  st_case 'grep fallback finds a match' 0 'a.txt:1:needle one' 0 -- needle .
+  st_env=
+
+  # 7. the grep fallback on a directory with no files stays clean: a missing
+  # output file used to print `find:  matches` plus shell errors and still exit 1
+  mkdir -p "$st_dir/empty"
+  st_env='FIND_SH_NO_RG=1'
+  st_case 'grep fallback with an empty dir is clean' 1 'find: 0 matches' 0 -- needle empty
+  st_env=
+
   echo "selftest: $st_pass passed, $st_fail failed"
   [ "$st_fail" -eq 0 ]
 }
@@ -273,6 +290,10 @@ matches=$tmp/matches
 results=$tmp/results
 list=$tmp/files
 err=$tmp/err
+# Pre-create both: the grep fallback writes nothing when its file list is empty,
+# and a missing output file turns a clean "no matches" into a cascade of errors.
+: >"$matches"
+: >"$results"
 cleaned=0
 
 cleanup() {
@@ -291,7 +312,7 @@ trap cleanup EXIT
 trap on_signal INT TERM
 
 # --------------------------------------------------------------------- search
-if command -v rg >/dev/null 2>&1; then
+if [ "${FIND_SH_NO_RG:-0}" -eq 0 ] && command -v rg >/dev/null 2>&1; then
   set -- rg --color=never --with-filename --line-number --no-heading \
     --no-messages --fixed-strings
   gi=0
