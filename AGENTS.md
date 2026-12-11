@@ -27,7 +27,16 @@ Weigh every significant decision, change or proposal against these.
 
 - Work on a branch, never the default. Stage only the paths you touched.
 - When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
-- Prove the change with a command and its output. Guard invariants in the code; test behavior (observable outcomes at a boundary). Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
+- Prove the change with a command and its output. Tests go through the public
+  entry point and the repository's own build; a test that needs an internal
+  hook says so. Guard invariants in the code; test behavior (observable
+  outcomes at a boundary). Prefer an existing test going red. Add or extend a
+  test only when nothing already covers the behavior. Never delete, skip, or
+  weaken a test to pass.
+- Pay for complexity line by line: before a layer, write down its principles
+  and make every added line, switch and counter name the one it serves. Before
+  cutting anything, check each item against an end-to-end trace of every
+  supported scenario and a closure check (nothing kept uses anything cut).
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments
   follow `leaving-pr-comments` with my GitHub login, never my name.
 - A PR you opened or took over ends the turn with `link_pull_request` then
@@ -58,9 +67,11 @@ T3 Code runs only on the Mac; the WSL2 desktop is not linked. Launch heavy
 agent work on the Mac T3 environment, and if T3 is unreachable, stop and report
 the exact error rather than improvising.
 
-Run at most 3 OpenCode Go children and 2 Claude threads at once. Run one full
-test suite per machine at a time; children run only the tests their change
-touches.
+Run at most 3 OpenCode Go children and 2 Claude threads at once. Before
+delegating, state the machine's capacity; queue machine work (tests, builds,
+benchmarks, loops) one stage at a time, and parallelize only work that needs no
+machine. Run one full test suite per machine at a time; children run only the
+tests their change touches.
 
 Start a new thread per task. At about 300 messages, write a summary file (goal,
 state, branch/SHA, next step, open risks) and continue in a fresh thread from
@@ -68,16 +79,25 @@ that file.
 
 Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go. No Opus.
 
-A brief stands alone: that first line, goal and out of scope, repo and commit,
-allowed paths, and acceptance as commands with expected exit codes. The child
-reports its SHA and each command's exit code and output, nothing else. A report
-is a claim: the manager does not read child transcripts; a cheap child
-(`opencode-go/deepseek-v4.1-flash`) re-runs the acceptance commands at the
-reported SHA in a scratch worktree, reads only the exit codes plus the last 50
-lines of each command's output, checks the diff stays in the allowed paths,
-re-briefs with the failing output, and after two failures stops and tells me.
-Then push and open the PR; report in one voice with the evidence the verifier
-reproduced.
+A brief stands alone: its first line, goal and out of scope, repo and commit,
+allowed paths, skills to load, the machine's capacity and its one machine
+stage, and acceptance as commands with expected exit codes. A report adds its
+SHA, the machine stage it used, and, for each claim, the observable (count,
+exit code, cases exercised), the strongest baseline that spends the same
+resource, and whether it was checked here or only relayed; nothing else. A
+skip is SKIP, never a result. A review finding is refuted only by a cited line
+or a run. A capability is smoke-tested before it is promised. No timed
+measurement for the record until the code is the reviewed, verified code; a
+cheap experiment that decides a design is labelled as one. A design brief
+names the fact that would kill it and measures it first when cheap; a pruning
+brief gives the end-to-end trace of every supported scenario and the closure
+check. A report is a claim: the manager does not read child transcripts; a
+cheap child (`opencode-go/deepseek-v4.1-flash`) re-runs the acceptance commands
+at the reported SHA in a scratch worktree, reads only the exit codes plus the
+last 50 lines of each command's output, checks the diff stays in the allowed
+paths, re-briefs with the failing output, and after two failures stops and
+tells me. Then push and open the PR; report in one voice with the evidence the
+verifier reproduced.
 
 Every rule here needs a row in `LESSONS.md` saying what enforces it. A rule
 with no enforcer is a rule I am trusting.
