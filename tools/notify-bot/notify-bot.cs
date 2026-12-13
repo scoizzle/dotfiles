@@ -13,6 +13,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -246,7 +247,24 @@ internal static class CredentialStore
             }
         }
 
+        if (OperatingSystem.IsWindows() && !UseFileStore())
+        {
+            return LoadFromCredentialManager(bot);
+        }
+
         return LoadFromFile(bot);
+    }
+
+    internal static CredentialLookup LoadFromCredentialManager(string bot)
+    {
+        var result = WindowsCredentialManager.Read(bot);
+        if (result.Json is null)
+        {
+            return new(null, result.Error ??
+                $"no Windows Credential Manager entry for target {WindowsCredentialManager.Target(bot)}");
+        }
+
+        return Parse(result.Json, $"Windows Credential Manager (target {WindowsCredentialManager.Target(bot)})");
     }
 
     internal static bool UseFileStore() =>
@@ -340,6 +358,14 @@ internal static class CredentialStore
             return true;
         }
 
+        if (OperatingSystem.IsWindows() && !UseFileStore())
+        {
+            var result = WindowsCredentialManager.Write(bot, json);
+            message = result.Error ??
+                $"stored credentials for '{bot}' in Windows Credential Manager (target {WindowsCredentialManager.Target(bot)}).";
+            return result.Error is null;
+        }
+
         try
         {
             Directory.CreateDirectory(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -380,6 +406,21 @@ internal static class CredentialStore
             if (result.ExitCode == 0)
             {
                 removed.Add($"macOS Keychain (service {ServiceName}, account {bot})");
+            }
+        }
+
+        if (OperatingSystem.IsWindows() && !UseFileStore())
+        {
+            var deleted = WindowsCredentialManager.Delete(bot);
+            if (deleted.Error is not null)
+            {
+                message = deleted.Error;
+                return false;
+            }
+
+            if (deleted.Removed)
+            {
+                removed.Add($"Windows Credential Manager (target {WindowsCredentialManager.Target(bot)})");
             }
         }
 
@@ -456,6 +497,126 @@ internal static class CredentialStore
 
     private static string Mode(UnixFileMode mode) =>
         "0" + Convert.ToString((int)mode & 0x1FF, 8).PadLeft(3, '0');
+}
+
+/// <summary>
+/// Windows Credential Manager generic credentials, called through advapi32 so
+/// no extra package is needed. Only invoked on Windows.
+/// </summary>
+internal static class WindowsCredentialManager
+{
+    private const uint CredentialTypeGeneric = 1;
+    private const uint CredentialPersistLocalMachine = 2;
+    private const int ErrorNotFound = 1168;
+
+    internal static string Target(string bot) => $"grokbot-webhook:{bot}";
+
+    internal static (string? Json, string? Error) Read(string bot)
+    {
+        if (!CredReadW(Target(bot), CredentialTypeGeneric, 0, out var pointer))
+        {
+            var code = Marshal.GetLastPInvokeError();
+            return code == ErrorNotFound
+                ? (null, null)
+                : (null, $"Windows Credential Manager read failed with error {code}.");
+        }
+
+        try
+        {
+            var credential = Marshal.PtrToStructure<Credential>(pointer);
+            var bytes = new byte[credential.CredentialBlobSize];
+            if (bytes.Length > 0)
+            {
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
+            }
+
+            return (Encoding.UTF8.GetString(bytes), null);
+        }
+        finally
+        {
+            CredFree(pointer);
+        }
+    }
+
+    internal static (bool Removed, string? Error) Delete(string bot)
+    {
+        if (CredDeleteW(Target(bot), CredentialTypeGeneric, 0))
+        {
+            return (true, null);
+        }
+
+        var code = Marshal.GetLastPInvokeError();
+        return code == ErrorNotFound
+            ? (false, null)
+            : (false, $"Windows Credential Manager delete failed with error {code}.");
+    }
+
+    internal static (string? Error, bool Written) Write(string bot, string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        var target = Marshal.StringToCoTaskMemUni(Target(bot));
+        var userName = Marshal.StringToCoTaskMemUni("grokbot");
+        var blob = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, blob, bytes.Length);
+
+            var credential = new Credential
+            {
+                Type = CredentialTypeGeneric,
+                TargetName = target,
+                UserName = userName,
+                CredentialBlob = blob,
+                CredentialBlobSize = (uint)bytes.Length,
+                Persist = CredentialPersistLocalMachine,
+            };
+
+            if (!CredWriteW(ref credential, 0))
+            {
+                return ($"Windows Credential Manager write failed with error {Marshal.GetLastPInvokeError()}.", false);
+            }
+
+            return (null, true);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(target);
+            Marshal.FreeCoTaskMem(userName);
+            Marshal.FreeHGlobal(blob);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Credential
+    {
+        public uint Flags;
+        public uint Type;
+        public IntPtr TargetName;
+        public IntPtr Comment;
+        public long LastWritten;
+        public uint CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public uint Persist;
+        public uint AttributeCount;
+        public IntPtr Attributes;
+        public IntPtr TargetAlias;
+        public IntPtr UserName;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredReadW(string target, uint type, uint flags, out IntPtr credential);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredWriteW(ref Credential credential, uint flags);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CredDeleteW(string target, uint type, uint flags);
+
+    [DllImport("advapi32.dll")]
+    private static extern void CredFree(IntPtr buffer);
 }
 
 /// <summary>set-key, show-config and clear-key for storing credentials.</summary>

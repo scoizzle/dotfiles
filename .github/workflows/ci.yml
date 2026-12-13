@@ -9,6 +9,60 @@ permissions:
   contents: read
 
 jobs:
+  notify-bot:
+    name: notify-bot / windows-latest
+    runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.1xx
+      - name: build
+        working-directory: tools/notify-bot
+        run: dotnet build notify-bot.cs
+      - name: tools/list smoke
+        working-directory: tools/notify-bot
+        shell: pwsh
+        run: |
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = "dotnet"
+          $psi.ArgumentList.Add("run")
+          $psi.ArgumentList.Add("notify-bot.cs")
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.UseShellExecute = $false
+          $psi.Environment["DOTNET_NOLOGO"] = "1"
+
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}')
+          $p.StandardInput.Flush()
+
+          $initTask = $p.StandardOutput.ReadLineAsync()
+          if (-not $initTask.Wait(120000)) { $p.Kill(); throw "timed out waiting for initialize" }
+          $init = $initTask.Result
+
+          $p.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+          $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
+          $p.StandardInput.Flush()
+
+          $toolsTask = $p.StandardOutput.ReadLineAsync()
+          if (-not $toolsTask.Wait(120000)) { $p.Kill(); throw "timed out waiting for tools/list" }
+          $tools = $toolsTask.Result
+
+          $p.StandardInput.Close()
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "server did not exit" }
+          $stderr = $p.StandardError.ReadToEnd()
+          Write-Host $init
+          Write-Host $tools
+          if ($stderr) { Write-Host $stderr }
+
+          if ($init -notmatch '"id":1') { throw "initialize failed: $init" }
+          if ($tools -notmatch '"name":"notify_bot"') { throw "tools/list did not show notify_bot: $tools" }
+
   ci:
     name: ci / ${{ matrix.os }}
     strategy:

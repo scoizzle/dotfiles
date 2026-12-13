@@ -19,9 +19,19 @@ shell helper.
 
 Check, and if needed install a user-local stable SDK:
 
+macOS, Linux, and Windows Subsystem for Linux 2 (WSL2):
+
 ```sh
 dotnet --list-sdks                 # want 11.0.x stable, no preview or RC
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --quality ga --install-dir "$HOME/.dotnet"
+```
+
+Windows (PowerShell):
+
+```powershell
+dotnet --list-sdks                 # want 11.0.x stable, no preview or RC
+Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+./dotnet-install.ps1 -Channel 11.0 -Quality GA
 ```
 
 `global.json` next to the file pins SDK `11.0.101` with
@@ -41,7 +51,9 @@ selects another one. For each bot, the lookup order is:
    the override for CI and one-off runs.
 2. macOS: a Keychain generic password with service `grokbot-webhook` and
    account `<bot>`, holding a JSON object with `url` and `auth` fields.
-3. Linux and Windows Subsystem for Linux 2 (WSL2): a file at
+3. Windows: a Windows Credential Manager generic credential with target
+   `grokbot-webhook:<bot>`, holding the same JSON.
+4. Linux and WSL2: a file at
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` with the same JSON
    shape. The file must have mode `0600`; a group- or world-readable file is
    refused with a clear error instead of being used.
@@ -91,11 +103,20 @@ dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- show-config
 dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- clear-key
 ```
 
+The same commands work in PowerShell on Windows:
+
+```powershell
+dotnet run C:\Users\you\dotfiles\tools\notify-bot\notify-bot.cs -- set-key
+dotnet run C:\Users\you\dotfiles\tools\notify-bot\notify-bot.cs -- show-config
+dotnet run C:\Users\you\dotfiles\tools\notify-bot\notify-bot.cs -- clear-key
+```
+
 On macOS, `set-key` writes the Keychain item with `/usr/bin/security`, passing
 the JSON through standard input so it stays out of process lists and shell
-history. On Linux and WSL2 it writes the `0600` file under the config
-directory. Set `GROKBOT_FORCE_FILE=1` to use the file store on macOS too; that
-is mainly for testing.
+history. On Windows it writes a Credential Manager generic credential through
+`advapi32.dll`. On Linux and WSL2 it writes the `0600` file under the config
+directory. Set `GROKBOT_FORCE_FILE=1` to use the file store on macOS or Windows
+too; that is mainly for testing.
 
 ### Setting up a machine
 
@@ -103,7 +124,8 @@ is mainly for testing.
    Authorization header value.
 2. Run `set-key` on that machine and paste both values at the hidden prompts.
 3. Run `show-config` and confirm it reports the expected source, for example
-   `macOS Keychain` or the `0600` file path, without showing the values.
+   `macOS Keychain`, `Windows Credential Manager`, or the `0600` file path,
+   without showing the values.
 
 If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
 repository's `.gitignore` so the credential file cannot be committed.
@@ -112,10 +134,11 @@ repository's `.gitignore` so the credential file cannot be committed.
 
 These snippets carry no secrets and no environment values, because the client
 configuration may live in this dotfiles repository. Credentials come from the
-Keychain or the `0600` file, or from environment variables exported in the
-shell that starts the client.
+Keychain, Windows Credential Manager, or the `0600` file, or from environment
+variables exported in the shell that starts the client.
 
-Replace `/Users/you/dotfiles` with the real checkout path.
+Replace `/Users/you/dotfiles` (or `C:\Users\you\dotfiles`) with the real
+checkout path.
 
 ### T3 Code
 
@@ -128,6 +151,18 @@ agent calls `t3_mcp_server_update`). The entry it takes:
   "server": {
     "command": "dotnet",
     "args": ["run", "/Users/you/dotfiles/tools/notify-bot/notify-bot.cs"]
+  }
+}
+```
+
+On Windows, the same entry with a Windows path:
+
+```json
+{
+  "name": "notify-bot",
+  "server": {
+    "command": "dotnet",
+    "args": ["run", "C:\\Users\\you\\dotfiles\\tools\\notify-bot\\notify-bot.cs"]
   }
 }
 ```
@@ -148,10 +183,32 @@ Merge this into `opencode.json`:
 }
 ```
 
+On Windows, the same block with a Windows path:
+
+```json
+{
+  "mcp": {
+    "notify-bot": {
+      "type": "local",
+      "command": ["dotnet", "run", "C:\\Users\\you\\dotfiles\\tools\\notify-bot\\notify-bot.cs"],
+      "enabled": true
+    }
+  }
+}
+```
+
 ### Claude Code
+
+macOS, Linux, and WSL2:
 
 ```sh
 claude mcp add notify-bot -- dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs
+```
+
+Windows (PowerShell):
+
+```powershell
+claude mcp add notify-bot -- dotnet run C:\Users\you\dotfiles\tools\notify-bot\notify-bot.cs
 ```
 
 ## Try it by hand
