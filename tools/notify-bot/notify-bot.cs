@@ -2,14 +2,14 @@
 #:package ModelContextProtocol@2.4.1
 #:package Microsoft.Extensions.Hosting@10.0.14
 #:property TargetFramework=net11.0
-// Only macOS and Linux are supported; Windows runs WSL, so the Unix file APIs
-// are always called where they exist. Silence the platform analyzer so its
-// warning never reaches stdout and corrupts the MCP stream.
-#:property NoWarn=CA1416
 
 // notify-bot: a stdio MCP (Model Context Protocol) server that wakes a Grok Bot
 // assistant through its authenticated webhook, plus a small command line for
 // storing those credentials securely. See README.md next to this file.
+//
+// Registered MCP clients launch the published binary, not `dotnet run`, so the
+// caller's project, global.json, and build output cannot interfere. Use
+// `dotnet run --file notify-bot.cs` only while developing.
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -51,9 +51,7 @@ public enum NotifyStatus
     progress,
 }
 
-// Source-generated JSON metadata keeps the tool free of trimming warnings,
-// which would otherwise print to stdout and corrupt the MCP stream on the
-// first build.
+// Source-generated JSON metadata keeps the tool free of trimming warnings.
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(NotifyStatus))]
 internal partial class NotifyJsonContext : JsonSerializerContext;
@@ -71,7 +69,7 @@ public sealed class NotifyBotTools
         [Description("One or two sentences on what happened or what is needed.")] string summary,
         [Description("Optional URL with more detail, such as a pull request.")] string? link = null,
         [Description("Optional source label, such as the repo or thread name.")] string? source = null,
-        [Description("Optional bot name (default jarvis); credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
+        [Description("Optional bot name; credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))
@@ -92,10 +90,9 @@ public sealed class NotifyBotTools
         }
 
         var credentials = lookup.Credentials;
-        if (!Uri.TryCreate(credentials.Url, UriKind.Absolute, out var webhook) ||
-            (webhook.Scheme != Uri.UriSchemeHttp && webhook.Scheme != Uri.UriSchemeHttps))
+        if (!CredentialStore.TryValidateWebhookUrl(credentials.Url, out var error))
         {
-            return "notify_bot failed: the stored webhook URL is not an absolute http(s) URL.";
+            return $"notify_bot failed: {error}";
         }
 
         var payload = new JsonObject
@@ -113,13 +110,16 @@ public sealed class NotifyBotTools
             payload["source"] = source;
         }
 
-        using var client = new HttpClient { Timeout = Timeout };
+        // No automatic redirects: a redirect would turn the signed POST into a
+        // bodyless GET and could look like success.
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var client = new HttpClient(handler) { Timeout = Timeout };
 
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, webhook)
+                using var request = new HttpRequestMessage(HttpMethod.Post, credentials.Url)
                 {
                     Content = new StringContent(
                         payload.ToJsonString(),
@@ -133,7 +133,13 @@ public sealed class NotifyBotTools
 
                 using var response = await client.SendAsync(request, cancellationToken);
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                var detail = Truncate(body, 300);
+                var detail = Truncate(Redact(body, credentials.Auth), 300);
+
+                if ((int)response.StatusCode is >= 300 and < 400)
+                {
+                    return $"notify_bot failed ({status}): HTTP {(int)response.StatusCode} {response.ReasonPhrase}; " +
+                        "redirects are not followed.";
+                }
 
                 return response.IsSuccessStatusCode
                     ? $"notify_bot sent ({status}): HTTP {(int)response.StatusCode} {response.ReasonPhrase}."
@@ -170,6 +176,22 @@ public sealed class NotifyBotTools
         _ => $"{ex.GetType().Name}: {ex.Message}",
     };
 
+    private static string Redact(string body, string auth)
+    {
+        var result = body.Replace(auth, "[redacted]", StringComparison.OrdinalIgnoreCase);
+        var space = auth.IndexOf(' ');
+        if (space >= 0)
+        {
+            var token = auth[(space + 1)..];
+            if (token.Length >= 6)
+            {
+                result = result.Replace(token, "[redacted]", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return result;
+    }
+
     private static string Truncate(string value, int max) =>
         value.Length <= max ? value.Trim() : value[..max].Trim() + "...";
 }
@@ -180,8 +202,9 @@ internal sealed record CredentialLookup(BotCredentials? Credentials, string? Err
 
 /// <summary>
 /// Finds a bot's URL and Authorization value in this order: environment,
-/// macOS Keychain, then a 0600 JSON file under the XDG config directory.
-/// Nothing here writes to stdout, so it is safe inside the MCP server.
+/// macOS Keychain, Windows Credential Manager, then a 0600 JSON file under the
+/// XDG config directory on Unix. Nothing here writes to stdout, so it is safe
+/// inside the MCP server.
 /// </summary>
 internal static class CredentialStore
 {
@@ -224,6 +247,50 @@ internal static class CredentialStore
 
     internal static string ConfigPath(string bot) => Path.Combine(ConfigDirectory, $"{bot}.json");
 
+    /// <summary>Force the file store on Unix only; Windows always uses Credential Manager.</summary>
+    internal static bool UseFileStore() =>
+        !OperatingSystem.IsWindows() &&
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ForceFileVariable));
+
+    internal static bool TryValidateWebhookUrl(string raw, out string? error)
+    {
+        error = null;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            error = "the webhook URL must be absolute and start with http:// or https://.";
+            return false;
+        }
+
+        if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
+        {
+            error = "plain http:// is allowed only for loopback hosts (localhost, 127.0.0.0/8, ::1); use https.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Trims surrounding whitespace and rejects header injection.</summary>
+    internal static bool TryCleanAuth(string? raw, out string auth, out string? error)
+    {
+        auth = (raw ?? string.Empty).Trim();
+        error = null;
+        if (auth.Length == 0)
+        {
+            error = "the Authorization header value is empty.";
+            return false;
+        }
+
+        if (auth.Contains('\r') || auth.Contains('\n'))
+        {
+            error = "the Authorization header value must not contain CR or LF.";
+            return false;
+        }
+
+        return true;
+    }
+
     internal static CredentialLookup Load(string bot)
     {
         var urlVariable = UrlVariable(bot);
@@ -233,26 +300,47 @@ internal static class CredentialStore
 
         if (!string.IsNullOrWhiteSpace(url) || !string.IsNullOrWhiteSpace(auth))
         {
-            return string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth)
-                ? new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.")
-                : new(new BotCredentials(url, auth, $"environment variables {urlVariable} and {authVariable}"), null);
+            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
+            {
+                return new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.");
+            }
+
+            if (!TryCleanAuth(auth, out var envAuth, out var authError))
+            {
+                return new(null, $"{authVariable} is invalid: {authError}");
+            }
+
+            return new(new BotCredentials(url.Trim(), envAuth, $"environment variables {urlVariable} and {authVariable}"), null);
         }
 
         if (OperatingSystem.IsMacOS() && !UseFileStore())
         {
             var keychain = LoadFromKeychain(bot);
-            if (keychain.Credentials is not null)
+            if (keychain.Credentials is not null || keychain.Error is not null)
             {
                 return keychain;
             }
         }
 
-        if (OperatingSystem.IsWindows() && !UseFileStore())
+        if (OperatingSystem.IsWindows())
         {
             return LoadFromCredentialManager(bot);
         }
 
         return LoadFromFile(bot);
+    }
+
+    internal static CredentialLookup LoadFromKeychain(string bot)
+    {
+        var result = MacKeychain.Read(bot);
+        if (result.Json is null)
+        {
+            return result.Error is null
+                ? new(null, null)
+                : new(null, result.Error);
+        }
+
+        return Parse(result.Json, $"macOS Keychain (service {ServiceName}, account {bot})");
     }
 
     internal static CredentialLookup LoadFromCredentialManager(string bot)
@@ -267,30 +355,18 @@ internal static class CredentialStore
         return Parse(result.Json, $"Windows Credential Manager (target {WindowsCredentialManager.Target(bot)})");
     }
 
-    internal static bool UseFileStore() =>
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ForceFileVariable));
-
-    internal static CredentialLookup LoadFromKeychain(string bot)
-    {
-        var result = RunSecurity(
-            ["find-generic-password", "-s", ServiceName, "-a", bot, "-w"],
-            null);
-        if (result.ExitCode != 0)
-        {
-            // A missing item is normal; fall through to the file store.
-            return new(null, $"no Keychain item for service {ServiceName}, account {bot}");
-        }
-
-        return Parse(result.StdOut.Trim(), $"macOS Keychain (service {ServiceName}, account {bot})");
-    }
-
     internal static CredentialLookup LoadFromFile(string bot)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return new(null, "the 0600 file store is not used on Windows; use Windows Credential Manager.");
+        }
+
         var path = ConfigPath(bot);
         if (!File.Exists(path))
         {
             return new(null,
-                $"no credentials for bot '{bot}'. Run `dotnet run notify-bot.cs -- set-key --bot {bot}`, " +
+                $"no credentials for bot '{bot}'. Run the binary with `set-key --bot {bot}`, " +
                 $"or set {UrlVariable(bot)} and {AuthVariable(bot)}.");
         }
 
@@ -323,10 +399,21 @@ internal static class CredentialStore
             if (root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("url", out var url) &&
                 root.TryGetProperty("auth", out var auth) &&
-                url.GetString() is { Length: > 0 } urlValue &&
-                auth.GetString() is { Length: > 0 } authValue)
+                url.GetString() is { } urlValue &&
+                auth.GetString() is { } authValue)
             {
-                return new(new BotCredentials(urlValue, authValue, source), null);
+                var cleanUrl = urlValue.Trim();
+                if (cleanUrl.Length == 0)
+                {
+                    return new(null, $"stored credentials in {source} have an empty \"url\".");
+                }
+
+                if (!TryCleanAuth(authValue, out var cleanAuth, out var authError))
+                {
+                    return new(null, $"stored credentials in {source} are invalid: {authError}");
+                }
+
+                return new(new BotCredentials(cleanUrl, cleanAuth, source), null);
             }
         }
         catch (JsonException)
@@ -343,22 +430,12 @@ internal static class CredentialStore
 
         if (OperatingSystem.IsMacOS() && !UseFileStore())
         {
-            // Piping the value twice satisfies security's prompt and retype
-            // prompt, so the secret never appears in the process arguments.
-            var result = RunSecurity(
-                ["add-generic-password", "-U", "-s", ServiceName, "-a", bot, "-w"],
-                json + "\n" + json + "\n");
-            if (result.ExitCode != 0)
-            {
-                message = $"could not write the macOS Keychain: {CleanSecurityError(result.StdErr)}";
-                return false;
-            }
-
-            message = $"stored credentials for '{bot}' in the macOS Keychain (service {ServiceName}, account {bot}).";
-            return true;
+            var error = MacKeychain.Write(bot, json);
+            message = error ?? $"stored credentials for '{bot}' in the macOS Keychain (service {ServiceName}, account {bot}).";
+            return error is null;
         }
 
-        if (OperatingSystem.IsWindows() && !UseFileStore())
+        if (OperatingSystem.IsWindows())
         {
             var result = WindowsCredentialManager.Write(bot, json);
             message = result.Error ??
@@ -370,20 +447,34 @@ internal static class CredentialStore
         {
             Directory.CreateDirectory(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var path = ConfigPath(bot);
-            var fileOptions = new FileStreamOptions
+            // Create the secret-bearing file at 0600 and rename it into place,
+            // so an older 0644 file never holds the new value while readable.
+            var temporary = Path.Combine(ConfigDirectory, $".{bot}.{Guid.NewGuid():N}.tmp");
+            try
             {
-                Mode = FileMode.Create,
-                Access = FileAccess.Write,
-                Share = FileShare.None,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            };
-            using (var stream = new FileStream(path, fileOptions))
+                var fileOptions = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                };
+                using (var stream = new FileStream(temporary, fileOptions))
+                {
+                    stream.Write(Encoding.UTF8.GetBytes(json));
+                }
+
+                File.Move(temporary, path, overwrite: true);
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            finally
             {
-                var bytes = Encoding.UTF8.GetBytes(json);
-                stream.Write(bytes);
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
             }
 
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             message = $"stored credentials for '{bot}' in {path} (mode 0600).";
             return true;
         }
@@ -400,16 +491,20 @@ internal static class CredentialStore
 
         if (OperatingSystem.IsMacOS() && !UseFileStore())
         {
-            var result = RunSecurity(
-                ["delete-generic-password", "-s", ServiceName, "-a", bot],
-                null);
-            if (result.ExitCode == 0)
+            var deleted = MacKeychain.Delete(bot);
+            if (deleted.Error is not null)
+            {
+                message = deleted.Error;
+                return false;
+            }
+
+            if (deleted.Removed)
             {
                 removed.Add($"macOS Keychain (service {ServiceName}, account {bot})");
             }
         }
 
-        if (OperatingSystem.IsWindows() && !UseFileStore())
+        if (OperatingSystem.IsWindows())
         {
             var deleted = WindowsCredentialManager.Delete(bot);
             if (deleted.Error is not null)
@@ -424,18 +519,21 @@ internal static class CredentialStore
             }
         }
 
-        var path = ConfigPath(bot);
-        if (File.Exists(path))
+        if (!OperatingSystem.IsWindows())
         {
-            try
+            var path = ConfigPath(bot);
+            if (File.Exists(path))
             {
-                File.Delete(path);
-                removed.Add($"file {path}");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                message = $"could not delete {path}: {ex.Message}";
-                return false;
+                try
+                {
+                    File.Delete(path);
+                    removed.Add($"file {path}");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    message = $"could not delete {path}: {ex.Message}";
+                    return false;
+                }
             }
         }
 
@@ -445,58 +543,201 @@ internal static class CredentialStore
         return true;
     }
 
-    private static (int ExitCode, string StdOut, string StdErr) RunSecurity(string[] arguments, string? stdin)
-    {
-        try
-        {
-            var start = new ProcessStartInfo("/usr/bin/security")
-            {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var argument in arguments)
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            using var process = Process.Start(start);
-            if (process is null)
-            {
-                return (-1, string.Empty, "could not start /usr/bin/security");
-            }
-
-            if (stdin is not null)
-            {
-                process.StandardInput.Write(stdin);
-            }
-
-            process.StandardInput.Close();
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(5000))
-            {
-                process.Kill(entireProcessTree: true);
-                return (-1, string.Empty, "security did not answer within 5s");
-            }
-
-            return (process.ExitCode, stdout, stderr);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return (-1, string.Empty, ex.Message);
-        }
-    }
-
-    private static string CleanSecurityError(string stderr)
-    {
-        var line = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "unknown error";
-        return line.Trim();
-    }
-
     private static string Mode(UnixFileMode mode) =>
         "0" + Convert.ToString((int)mode & 0x1FF, 8).PadLeft(3, '0');
+}
+
+/// <summary>
+/// macOS Keychain generic passwords through the Security framework, so the
+/// value is written and read without the `security` command line tool (which
+/// prompts on a TTY and truncates long password data).
+/// </summary>
+internal static class MacKeychain
+{
+    private const string CoreFoundationPath = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    private const string SecurityPath = "/System/Library/Frameworks/Security.framework/Security";
+    private const uint Utf8Encoding = 0x08000100;
+    private const int ErrSecSuccess = 0;
+    private const int ErrSecItemNotFound = -25300;
+    private const int ErrSecDuplicateItem = -25299;
+
+    private static readonly IntPtr CoreFoundation = NativeLibrary.Load(CoreFoundationPath);
+    private static readonly IntPtr Security = NativeLibrary.Load(SecurityPath);
+    private static readonly IntPtr DictionaryKeyCallbacks =
+        NativeLibrary.GetExport(CoreFoundation, "kCFTypeDictionaryKeyCallBacks");
+    private static readonly IntPtr DictionaryValueCallbacks =
+        NativeLibrary.GetExport(CoreFoundation, "kCFTypeDictionaryValueCallBacks");
+    private static readonly IntPtr Class = Symbol("kSecClass");
+    private static readonly IntPtr ClassGenericPassword = Symbol("kSecClassGenericPassword");
+    private static readonly IntPtr AttrService = Symbol("kSecAttrService");
+    private static readonly IntPtr AttrAccount = Symbol("kSecAttrAccount");
+    private static readonly IntPtr ValueData = Symbol("kSecValueData");
+    private static readonly IntPtr ReturnData = Symbol("kSecReturnData");
+    private static readonly IntPtr MatchLimit = Symbol("kSecMatchLimit");
+    private static readonly IntPtr MatchLimitOne = Symbol("kSecMatchLimitOne");
+    private static readonly IntPtr True = Marshal.ReadIntPtr(NativeLibrary.GetExport(CoreFoundation, "kCFBooleanTrue"));
+
+    private static IntPtr Symbol(string name) => Marshal.ReadIntPtr(NativeLibrary.GetExport(Security, name));
+
+    internal static (string? Json, string? Error) Read(string bot)
+    {
+        using var scope = new CfObjects();
+        var query = scope.NewDictionary();
+        scope.Set(query, Class, ClassGenericPassword);
+        scope.Set(query, AttrService, scope.NewString(CredentialStore.ServiceName));
+        scope.Set(query, AttrAccount, scope.NewString(bot));
+        scope.Set(query, ReturnData, True);
+        scope.Set(query, MatchLimit, MatchLimitOne);
+
+        var status = SecItemCopyMatching(query, out var data);
+        if (status == ErrSecItemNotFound)
+        {
+            return (null, null);
+        }
+
+        if (status != ErrSecSuccess)
+        {
+            return (null, $"macOS Keychain read failed with status {status}.");
+        }
+
+        try
+        {
+            var length = CFDataGetLength(data);
+            if (length <= 0)
+            {
+                return (null, "the macOS Keychain item is empty or unreadable.");
+            }
+
+            var bytes = new byte[(int)length];
+            Marshal.Copy(CFDataGetBytePtr(data), bytes, 0, bytes.Length);
+            return (Encoding.UTF8.GetString(bytes), null);
+        }
+        finally
+        {
+            CFRelease(data);
+        }
+    }
+
+    internal static string? Write(string bot, string json)
+    {
+        using var scope = new CfObjects();
+        var service = scope.NewString(CredentialStore.ServiceName);
+        var account = scope.NewString(bot);
+        var data = scope.NewData(Encoding.UTF8.GetBytes(json));
+
+        var attributes = scope.NewDictionary();
+        scope.Set(attributes, Class, ClassGenericPassword);
+        scope.Set(attributes, AttrService, service);
+        scope.Set(attributes, AttrAccount, account);
+        scope.Set(attributes, ValueData, data);
+
+        var status = SecItemAdd(attributes, IntPtr.Zero);
+        if (status == ErrSecDuplicateItem)
+        {
+            var query = scope.NewDictionary();
+            scope.Set(query, Class, ClassGenericPassword);
+            scope.Set(query, AttrService, service);
+            scope.Set(query, AttrAccount, account);
+
+            var update = scope.NewDictionary();
+            scope.Set(update, ValueData, data);
+            status = SecItemUpdate(query, update);
+        }
+
+        return status == ErrSecSuccess
+            ? null
+            : $"macOS Keychain write failed with status {status}.";
+    }
+
+    internal static (bool Removed, string? Error) Delete(string bot)
+    {
+        using var scope = new CfObjects();
+        var query = scope.NewDictionary();
+        scope.Set(query, Class, ClassGenericPassword);
+        scope.Set(query, AttrService, scope.NewString(CredentialStore.ServiceName));
+        scope.Set(query, AttrAccount, scope.NewString(bot));
+
+        var status = SecItemDelete(query);
+        return status switch
+        {
+            ErrSecSuccess => (true, null),
+            ErrSecItemNotFound => (false, null),
+            _ => (false, $"macOS Keychain delete failed with status {status}."),
+        };
+    }
+
+    private sealed class CfObjects : IDisposable
+    {
+        private readonly List<IntPtr> _objects = [];
+
+        internal IntPtr NewDictionary()
+        {
+            var dictionary = CFDictionaryCreateMutable(IntPtr.Zero, 0, DictionaryKeyCallbacks, DictionaryValueCallbacks);
+            _objects.Add(dictionary);
+            return dictionary;
+        }
+
+        internal IntPtr NewString(string value)
+        {
+            var cfString = CFStringCreateWithCString(IntPtr.Zero, value, Utf8Encoding);
+            _objects.Add(cfString);
+            return cfString;
+        }
+
+        internal IntPtr NewData(byte[] bytes)
+        {
+            var cfData = CFDataCreate(IntPtr.Zero, bytes, bytes.Length);
+            _objects.Add(cfData);
+            return cfData;
+        }
+
+        internal void Set(IntPtr dictionary, IntPtr key, IntPtr value) =>
+            CFDictionarySetValue(dictionary, key, value);
+
+        public void Dispose()
+        {
+            for (var i = _objects.Count - 1; i >= 0; i--)
+            {
+                CFRelease(_objects[i]);
+            }
+
+            _objects.Clear();
+        }
+    }
+
+    [DllImport(CoreFoundationPath)]
+    private static extern IntPtr CFStringCreateWithCString(IntPtr allocator, string value, uint encoding);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern IntPtr CFDataCreate(IntPtr allocator, byte[] bytes, nint length);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern IntPtr CFDictionaryCreateMutable(
+        IntPtr allocator, nint capacity, IntPtr keyCallbacks, IntPtr valueCallbacks);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern void CFDictionarySetValue(IntPtr dictionary, IntPtr key, IntPtr value);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern nint CFDataGetLength(IntPtr data);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern IntPtr CFDataGetBytePtr(IntPtr data);
+
+    [DllImport(CoreFoundationPath)]
+    private static extern void CFRelease(IntPtr value);
+
+    [DllImport(SecurityPath)]
+    private static extern int SecItemAdd(IntPtr attributes, IntPtr result);
+
+    [DllImport(SecurityPath)]
+    private static extern int SecItemUpdate(IntPtr query, IntPtr attributesToUpdate);
+
+    [DllImport(SecurityPath)]
+    private static extern int SecItemCopyMatching(IntPtr query, out IntPtr result);
+
+    [DllImport(SecurityPath)]
+    private static extern int SecItemDelete(IntPtr query);
 }
 
 /// <summary>
@@ -660,20 +901,19 @@ internal static class NotifyBotCli
             {
                 var url = ReadHidden("Webhook URL: ");
                 var auth = ReadHidden("Authorization header value: ");
-                if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
+                if (!CredentialStore.TryValidateWebhookUrl(url, out var urlError))
                 {
-                    Console.Error.WriteLine("Both values are required; nothing was stored.");
+                    Console.Error.WriteLine(urlError);
                     return 1;
                 }
 
-                if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) ||
-                    (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+                if (!CredentialStore.TryCleanAuth(auth, out var cleanAuth, out var authError))
                 {
-                    Console.Error.WriteLine("The webhook URL must be absolute and start with http:// or https://.");
+                    Console.Error.WriteLine(authError);
                     return 1;
                 }
 
-                if (!CredentialStore.Save(botName, url, auth, out var message))
+                if (!CredentialStore.Save(botName, url.Trim(), cleanAuth, out var message))
                 {
                     Console.Error.WriteLine(message);
                     return 1;

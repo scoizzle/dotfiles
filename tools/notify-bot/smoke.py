@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Smoke-test a published notify-bot binary.
+
+Usage: python smoke.py <directory containing notify-bot[.exe]>
+
+Runs the MCP handshake from a directory with a hostile .csproj and global.json,
+starts several servers concurrently, and round-trips fake credentials through
+the platform store (Keychain, Credential Manager, or the 0600 file). No real
+webhook is contacted.
+"""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+OUT = Path(sys.argv[1]).resolve()
+BIN = OUT / ("notify-bot.exe" if os.name == "nt" else "notify-bot")
+if not BIN.is_file():
+    sys.exit(f"binary not found: {BIN}")
+
+BASE_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GROKBOT_")}
+BASE_ENV["DOTNET_NOLOGO"] = "1"
+
+
+def read_line(proc, timeout=120):
+    box = {}
+
+    def run():
+        box["line"] = proc.stdout.readline()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        proc.kill()
+        raise AssertionError("timed out waiting for a response")
+    return box.get("line", b"").decode()
+
+
+def send(proc, message):
+    proc.stdin.write((json.dumps(message) + "\n").encode())
+    proc.stdin.flush()
+
+
+def start(cwd, extra_env=None):
+    env = dict(BASE_ENV)
+    env.update(extra_env or {})
+    return subprocess.Popen(
+        [str(BIN)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+    )
+
+
+def handshake(proc):
+    send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "smoke", "version": "1"}}})
+    init = json.loads(read_line(proc))
+    assert init.get("id") == 1, init
+    send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+    return init
+
+
+def stop(proc):
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def tools_list(cwd, extra_env=None):
+    proc = start(cwd, extra_env)
+    try:
+        handshake(proc)
+        send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        result = json.loads(read_line(proc))
+        names = [tool["name"] for tool in result["result"]["tools"]]
+        assert "notify_bot" in names, names
+        return result["result"]["tools"][0]
+    finally:
+        stop(proc)
+
+
+def tool_call(extra_env, arguments, cwd=None):
+    proc = start(cwd, extra_env)
+    try:
+        handshake(proc)
+        send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "notify_bot", "arguments": arguments}})
+        result = json.loads(read_line(proc))
+        return result["result"]["content"][0]["text"]
+    finally:
+        stop(proc)
+
+
+def cli(args, stdin_text=None, extra_env=None):
+    env = dict(BASE_ENV)
+    env.update(extra_env or {})
+    return subprocess.run([str(BIN), *args], input=stdin_text, text=True,
+                          capture_output=True, env=env, timeout=120)
+
+
+class Listener(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length).decode()
+        type(self).seen.append({"path": self.path,
+                                "authorization": self.headers.get("Authorization"),
+                                "body": body})
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/hook")
+            self.end_headers()
+            return
+        if self.path == "/echo":
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(f"denied {self.headers.get('Authorization')}".encode())
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Listener)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    hook = f"http://127.0.0.1:{port}/hook"
+
+    with tempfile.TemporaryDirectory() as temp:
+        hostile = Path(temp) / "hostile"
+        hostile.mkdir()
+        (hostile / "unrelated.csproj").write_text("<Project Sdk=\"Microsoft.NET.Sdk\"></Project>")
+        (hostile / "global.json").write_text(
+            '{"sdk":{"version":"99.0.100","rollForward":"latestFeature","allowPrerelease":true}}')
+
+        tool = tools_list(hostile)
+        print("tools/list:", tool["name"])
+
+        for _ in range(4):
+            proc = start(hostile)
+            try:
+                handshake(proc)
+            finally:
+                stop(proc)
+        print("concurrent starts: 4 passed")
+
+        bot = f"smoke-{uuid.uuid4().hex[:10]}"
+        auth = "Bearer " + "Z" * 540
+        config_home = Path(temp) / "config"
+        config_home.mkdir()
+        file_env = {"XDG_CONFIG_HOME": str(config_home)} if sys.platform.startswith("linux") else {}
+
+        try:
+            stored = cli(["set-key", "--bot", bot], f"{hook}\n{auth}\n", file_env)
+            assert stored.returncode == 0, stored.stderr
+
+            # A second write must update the existing item rather than fail.
+            auth = "Bearer " + "Y" * 540
+            updated = cli(["set-key", "--bot", bot], f"{hook}\n{auth}\n", file_env)
+            assert updated.returncode == 0, updated.stderr
+
+            shown = cli(["show-config", "--bot", bot], None, file_env)
+            assert shown.returncode == 0, shown.stderr
+            assert bot in shown.stdout and auth not in shown.stdout and hook not in shown.stdout
+            source = "macOS Keychain" if sys.platform == "darwin" else (
+                "Windows Credential Manager" if os.name == "nt" else "file ")
+            assert source in shown.stdout, shown.stdout
+            print("credential store:", source.strip())
+
+            reply = tool_call({}, {"status": "done", "summary": "smoke", "bot": bot}, hostile)
+            assert "HTTP 200" in reply, reply
+            assert Listener.seen[-1]["authorization"] == auth, Listener.seen[-1]
+            print("stored credential used:", reply)
+
+            if sys.platform.startswith("linux"):
+                path = config_home / "grokbot" / f"{bot}.json"
+                mode = stat.S_IMODE(path.stat().st_mode)
+                assert mode == 0o600, oct(mode)
+                assert auth in path.read_text()
+                os.chmod(path, 0o644)
+                refused = cli(["show-config", "--bot", bot], None, file_env)
+                assert refused.returncode != 0 and "0600" in refused.stderr, refused.stderr
+                print("0600 enforcement: passed")
+
+                path.write_text(json.dumps({"url": hook, "auth": "Bearer old"}))
+                os.chmod(path, 0o644)
+                rewritten = cli(["set-key", "--bot", bot], f"{hook}\n{auth}\n", file_env)
+                assert rewritten.returncode == 0, rewritten.stderr
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600
+                assert auth in path.read_text()
+                print("existing 0644 file replaced at 0600: passed")
+        finally:
+            cli(["clear-key", "--bot", bot], None, file_env)
+            after = cli(["show-config", "--bot", bot], None, file_env)
+            assert after.returncode != 0, "credentials survived clear-key"
+            print("clear-key: passed")
+
+        redirect = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/redirect",
+                              "GROKBOT_WEBHOOK_AUTH": "Bearer fake"},
+                             {"status": "done", "summary": "redirect"}, hostile)
+        assert "redirects are not followed" in redirect, redirect
+        print("redirect rejected:", redirect)
+
+        echo = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo",
+                          "GROKBOT_WEBHOOK_AUTH": "Bearer SECRET-ECHO-123"},
+                         {"status": "failed", "summary": "echo"}, hostile)
+        assert "SECRET-ECHO-123" not in echo, echo
+        print("error body redacted:", echo)
+
+        plain = tool_call({"GROKBOT_WEBHOOK_URL": "http://example.com/hook",
+                           "GROKBOT_WEBHOOK_AUTH": "Bearer fake"},
+                          {"status": "done", "summary": "plain http"}, hostile)
+        assert "loopback" in plain, plain
+        print("non-loopback http rejected:", plain)
+
+        newline = tool_call({"GROKBOT_WEBHOOK_URL": hook,
+                             "GROKBOT_WEBHOOK_AUTH": "Bearer fake\n"},
+                            {"status": "done", "summary": "trailing newline"}, hostile)
+        assert "HTTP 200" in newline, newline
+        assert json.loads(Listener.seen[-1]["body"])["summary"] == "trailing newline"
+        print("trailing-newline auth trimmed:", newline)
+
+        injected = tool_call({"GROKBOT_WEBHOOK_URL": hook,
+                              "GROKBOT_WEBHOOK_AUTH": "Bearer fa\nke"},
+                             {"status": "done", "summary": "injected"}, hostile)
+        assert "CR or LF" in injected, injected
+        print("CR/LF auth rejected:", injected)
+
+    server.shutdown()
+    print("smoke: all checks passed")
+
+
+if __name__ == "__main__":
+    main()

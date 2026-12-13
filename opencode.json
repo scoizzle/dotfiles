@@ -11,7 +11,7 @@
       },
       "notify-bot": {
         "type": "local",
-        "command": ["{env:HOME}/.dotnet/dotnet", "run", "{env:HOME}/dotfiles/tools/notify-bot/notify-bot.cs"],
+        "command": ["{env:HOME}/.local/bin/notify-bot"],
         "codemode": false
       }
     }

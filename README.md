@@ -19,6 +19,10 @@ git clone <remote> ~/dotfiles
 ~/dotfiles/install.sh           # link it
 ```
 
+Also build the notify-bot binary once per machine with
+`tools/notify-bot/install.sh` (or `install.ps1` on Windows); OpenCode launches
+that binary. See `tools/notify-bot/README.md` for credentials and registration.
+
 Rerun `install.sh` on each machine after pulling. On WSL2, inside the WSL2
 shell:
 
