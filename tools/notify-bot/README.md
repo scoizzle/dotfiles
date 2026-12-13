@@ -1,8 +1,8 @@
 # notify-bot
 
 A tiny [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server
-that lets a coding agent wake Scot's Grok Bot when work finishes, gets blocked,
-fails, or makes progress. It is one C# file, run by the .NET SDK as a file-based
+that lets a coding agent wake a Grok Bot assistant when work finishes, gets
+blocked, fails, or makes progress. It is one C# file, run by the .NET SDK as a file-based
 app, and speaks MCP over standard input and output (stdio).
 
 The tool posts a small JSON (JavaScript Object Notation) body to the bot's

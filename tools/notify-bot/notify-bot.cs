@@ -3,8 +3,8 @@
 #:package Microsoft.Extensions.Hosting@10.0.14
 #:property TargetFramework=net11.0
 
-// notify-bot: a stdio MCP (Model Context Protocol) server that wakes Scot's
-// Grok Bot through its authenticated webhook. Configuration comes from the
+// notify-bot: a stdio MCP (Model Context Protocol) server that wakes a Grok Bot
+// assistant through its authenticated webhook. Configuration comes from the
 // environment only; see README.md next to this file.
 
 using System.ComponentModel;
@@ -53,8 +53,8 @@ public sealed class NotifyBotTools
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     [McpServerTool(Name = "notify_bot")]
-    [Description("Notify Scot's Grok Bot that agent work finished, is blocked, failed, or made progress. " +
-        "POSTs a short summary to the bot's authenticated webhook.")]
+    [Description("Notify a Grok Bot assistant via its webhook that work finished, is blocked, failed, or has progress. " +
+        "POSTs a short summary to the assistant's authenticated webhook.")]
     public static async Task<string> NotifyBot(
         [Description("Outcome: done, blocked, failed, or progress.")] NotifyStatus status,
         [Description("One or two sentences on what happened or what is needed.")] string summary,
