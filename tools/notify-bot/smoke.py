@@ -172,7 +172,11 @@ def main():
         auth = "Bearer " + "Z" * 540
         config_home = Path(temp) / "config"
         config_home.mkdir()
-        file_env = {"XDG_CONFIG_HOME": str(config_home)} if sys.platform.startswith("linux") else {}
+        force_file = os.environ.get("SMOKE_FORCE_FILE") == "1"
+        unix_file = sys.platform.startswith("linux") or force_file
+        file_env = {"XDG_CONFIG_HOME": str(config_home)} if unix_file else {}
+        if force_file:
+            file_env["GROKBOT_FORCE_FILE"] = "1"
 
         try:
             stored = cli(["set-key", "--bot", bot], f"{hook}\n{auth}\n", file_env)
@@ -186,17 +190,17 @@ def main():
             shown = cli(["show-config", "--bot", bot], None, file_env)
             assert shown.returncode == 0, shown.stderr
             assert bot in shown.stdout and auth not in shown.stdout and hook not in shown.stdout
-            source = "macOS Keychain" if sys.platform == "darwin" else (
-                "Windows Credential Manager" if os.name == "nt" else "file ")
+            source = "file " if unix_file else (
+                "macOS Keychain" if sys.platform == "darwin" else "Windows Credential Manager")
             assert source in shown.stdout, shown.stdout
             print("credential store:", source.strip())
 
-            reply = tool_call({}, {"status": "done", "summary": "smoke", "bot": bot}, hostile)
+            reply = tool_call(file_env, {"status": "done", "summary": "smoke", "bot": bot}, hostile)
             assert "HTTP 200" in reply, reply
             assert Listener.seen[-1]["authorization"] == auth, Listener.seen[-1]
             print("stored credential used:", reply)
 
-            if sys.platform.startswith("linux"):
+            if unix_file:
                 path = config_home / "grokbot" / f"{bot}.json"
                 mode = stat.S_IMODE(path.stat().st_mode)
                 assert mode == 0o600, oct(mode)
