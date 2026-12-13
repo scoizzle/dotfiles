@@ -23,6 +23,10 @@ toolchain is present, and falls back to a self-contained single file when it is
 not; the scripts say which one they built. Either binary runs without .NET on
 the client's path.
 
+The scripts build into a temporary directory and move the binary into place
+only after a successful publish, so a failed build or fallback leaves the
+previously installed binary untouched.
+
 macOS, Linux, and Windows Subsystem for Linux 2 (WSL2):
 
 ```sh
@@ -81,8 +85,8 @@ selects another one. For each bot, the lookup order is:
 2. macOS, Linux, and WSL2: a file at
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` holding a JSON object
    with `url` and `auth` fields. The directory is `0700` and the file must be
-   `0600`; a group- or world-readable file is refused with a clear error
-   instead of being used.
+   `0600`; a group- or world-accessible directory or file is refused with a
+   clear error instead of being used.
 3. Windows: a Windows Credential Manager generic credential with target
    `grokbot-webhook:<bot>`, holding the same JSON.
 
@@ -90,6 +94,17 @@ macOS and Linux share the file store on purpose: it never prompts, works
 headless over a terminal or automation, and behaves the same on both systems.
 The protection is file permissions only. Another process running as the same
 user can read the file.
+
+An earlier build of this pull request stored the credential in the macOS
+Keychain. That item is no longer read by any command, including `clear-key`.
+If one is present on a machine, remove it by hand:
+
+```sh
+security delete-generic-password -s grokbot-webhook -a <bot>
+```
+
+The service is `grokbot-webhook` and the account is the bot name, so `<bot>` is
+`jarvis` for the default bot.
 
 The Authorization header value is never logged, printed, or put in a command
 line. Surrounding whitespace is trimmed and an embedded CR or LF is rejected.

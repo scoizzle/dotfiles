@@ -202,10 +202,9 @@ internal sealed record BotCredentials(string Url, string Auth, string Source);
 internal sealed record CredentialLookup(BotCredentials? Credentials, string? Error);
 
 /// <summary>
-/// Finds a bot's URL and Authorization value in this order: environment,
-/// macOS and Linux, or Windows Credential Manager on Windows, after the
-/// environment. Nothing here writes to stdout, so it is safe inside the MCP
-/// server.
+/// Finds a bot's URL and Authorization value: environment variables first,
+/// then Windows Credential Manager on Windows or the 0600 file on macOS and
+/// Linux. Nothing here writes to stdout, so it is safe inside the MCP server.
 /// </summary>
 internal static class CredentialStore
 {
@@ -342,9 +341,20 @@ internal static class CredentialStore
                 $"or set {UrlVariable(bot)} and {AuthVariable(bot)}.");
         }
 
-        var mode = File.GetUnixFileMode(path);
         var unsafeBits = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
             UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+        // Refuse a loose directory on read as well, so the file protection is
+        // not undermined by group or other access to the folder holding it.
+        var directoryMode = File.GetUnixFileMode(ConfigDirectory);
+        if ((directoryMode & unsafeBits) != 0)
+        {
+            return new(null,
+                $"{ConfigDirectory} is accessible by group or others (mode {Mode(directoryMode)}). " +
+                "It must be 0700; run `chmod 700` on it.");
+        }
+
+        var mode = File.GetUnixFileMode(path);
         if ((mode & unsafeBits) != 0)
         {
             return new(null,
