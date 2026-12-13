@@ -2,19 +2,31 @@
 #:package ModelContextProtocol@2.4.1
 #:package Microsoft.Extensions.Hosting@10.0.14
 #:property TargetFramework=net11.0
+// Only macOS and Linux are supported; Windows runs WSL, so the Unix file APIs
+// are always called where they exist. Silence the platform analyzer so its
+// warning never reaches stdout and corrupts the MCP stream.
+#:property NoWarn=CA1416
 
 // notify-bot: a stdio MCP (Model Context Protocol) server that wakes a Grok Bot
-// assistant through its authenticated webhook. Configuration comes from the
-// environment only; see README.md next to this file.
+// assistant through its authenticated webhook, plus a small command line for
+// storing those credentials securely. See README.md next to this file.
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
+
+if (args.Length > 0 && NotifyBotCli.Subcommands.Contains(args[0]))
+{
+    Environment.ExitCode = await NotifyBotCli.RunAsync(args);
+    return;
+}
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -48,8 +60,6 @@ internal partial class NotifyJsonContext : JsonSerializerContext;
 [McpServerToolType]
 public sealed class NotifyBotTools
 {
-    private const string UrlVariable = "GROKBOT_WEBHOOK_URL";
-    private const string AuthVariable = "GROKBOT_WEBHOOK_AUTH";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     [McpServerTool(Name = "notify_bot")]
@@ -60,7 +70,7 @@ public sealed class NotifyBotTools
         [Description("One or two sentences on what happened or what is needed.")] string summary,
         [Description("Optional URL with more detail, such as a pull request.")] string? link = null,
         [Description("Optional source label, such as the repo or thread name.")] string? source = null,
-        [Description("Optional bot name; reads GROKBOT_WEBHOOK_URL_<NAME> and GROKBOT_WEBHOOK_AUTH_<NAME>.")] string? bot = null,
+        [Description("Optional bot name (default jarvis); credentials come from the environment, Keychain, or a 0600 config file.")] string? bot = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))
@@ -68,24 +78,23 @@ public sealed class NotifyBotTools
             return "notify_bot failed: summary is required and must not be blank.";
         }
 
-        var suffix = string.IsNullOrWhiteSpace(bot) ? string.Empty : "_" + bot.Trim().ToUpperInvariant();
-        var urlVariable = UrlVariable + suffix;
-        var authVariable = AuthVariable + suffix;
-
-        var url = Environment.GetEnvironmentVariable(urlVariable);
-        var auth = Environment.GetEnvironmentVariable(authVariable);
-
-        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
+        var botName = CredentialStore.NormalizeBot(bot);
+        if (botName is null)
         {
-            var missing = string.IsNullOrWhiteSpace(url) ? urlVariable : authVariable;
-            return $"notify_bot failed: {missing} is not set. " +
-                $"Set {UrlVariable} and {AuthVariable} in the MCP server's environment.";
+            return "notify_bot failed: bot name may only use letters, digits, dot, dash, and underscore.";
         }
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var webhook) ||
+        var lookup = CredentialStore.Load(botName);
+        if (lookup.Credentials is null)
+        {
+            return $"notify_bot failed: {lookup.Error}";
+        }
+
+        var credentials = lookup.Credentials;
+        if (!Uri.TryCreate(credentials.Url, UriKind.Absolute, out var webhook) ||
             (webhook.Scheme != Uri.UriSchemeHttp && webhook.Scheme != Uri.UriSchemeHttps))
         {
-            return $"notify_bot failed: {urlVariable} is not an absolute http(s) URL.";
+            return "notify_bot failed: the stored webhook URL is not an absolute http(s) URL.";
         }
 
         var payload = new JsonObject
@@ -118,7 +127,7 @@ public sealed class NotifyBotTools
                 };
                 // Added without validation because the value is a whole header,
                 // for example "Bearer abc" or a bare token.
-                request.Headers.TryAddWithoutValidation("Authorization", auth);
+                request.Headers.TryAddWithoutValidation("Authorization", credentials.Auth);
                 request.Headers.TryAddWithoutValidation("User-Agent", "notify-bot-mcp/1.0");
 
                 using var response = await client.SendAsync(request, cancellationToken);
@@ -162,4 +171,429 @@ public sealed class NotifyBotTools
 
     private static string Truncate(string value, int max) =>
         value.Length <= max ? value.Trim() : value[..max].Trim() + "...";
+}
+
+internal sealed record BotCredentials(string Url, string Auth, string Source);
+
+internal sealed record CredentialLookup(BotCredentials? Credentials, string? Error);
+
+/// <summary>
+/// Finds a bot's URL and Authorization value in this order: environment,
+/// macOS Keychain, then a 0600 JSON file under the XDG config directory.
+/// Nothing here writes to stdout, so it is safe inside the MCP server.
+/// </summary>
+internal static class CredentialStore
+{
+    internal const string DefaultBot = "jarvis";
+    internal const string ServiceName = "grokbot-webhook";
+    internal const string ForceFileVariable = "GROKBOT_FORCE_FILE";
+
+    internal static string? NormalizeBot(string? bot)
+    {
+        var name = string.IsNullOrWhiteSpace(bot) ? DefaultBot : bot.Trim().ToLowerInvariant();
+        return name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')
+            ? name
+            : null;
+    }
+
+    internal static string UrlVariable(string bot) =>
+        BotVariable("GROKBOT_WEBHOOK_URL", bot);
+
+    internal static string AuthVariable(string bot) =>
+        BotVariable("GROKBOT_WEBHOOK_AUTH", bot);
+
+    private static string BotVariable(string prefix, string bot)
+    {
+        if (bot == DefaultBot)
+        {
+            return prefix;
+        }
+
+        // Environment variable names cannot hold a dash or dot.
+        var suffix = string.Concat(bot.ToUpperInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'));
+        return $"{prefix}_{suffix}";
+    }
+
+    internal static string ConfigDirectory =>
+        Path.Combine(
+            Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg
+                ? xdg
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
+            "grokbot");
+
+    internal static string ConfigPath(string bot) => Path.Combine(ConfigDirectory, $"{bot}.json");
+
+    internal static CredentialLookup Load(string bot)
+    {
+        var urlVariable = UrlVariable(bot);
+        var authVariable = AuthVariable(bot);
+        var url = Environment.GetEnvironmentVariable(urlVariable);
+        var auth = Environment.GetEnvironmentVariable(authVariable);
+
+        if (!string.IsNullOrWhiteSpace(url) || !string.IsNullOrWhiteSpace(auth))
+        {
+            return string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth)
+                ? new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.")
+                : new(new BotCredentials(url, auth, $"environment variables {urlVariable} and {authVariable}"), null);
+        }
+
+        if (OperatingSystem.IsMacOS() && !UseFileStore())
+        {
+            var keychain = LoadFromKeychain(bot);
+            if (keychain.Credentials is not null)
+            {
+                return keychain;
+            }
+        }
+
+        return LoadFromFile(bot);
+    }
+
+    internal static bool UseFileStore() =>
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ForceFileVariable));
+
+    internal static CredentialLookup LoadFromKeychain(string bot)
+    {
+        var result = RunSecurity(
+            ["find-generic-password", "-s", ServiceName, "-a", bot, "-w"],
+            null);
+        if (result.ExitCode != 0)
+        {
+            // A missing item is normal; fall through to the file store.
+            return new(null, $"no Keychain item for service {ServiceName}, account {bot}");
+        }
+
+        return Parse(result.StdOut.Trim(), $"macOS Keychain (service {ServiceName}, account {bot})");
+    }
+
+    internal static CredentialLookup LoadFromFile(string bot)
+    {
+        var path = ConfigPath(bot);
+        if (!File.Exists(path))
+        {
+            return new(null,
+                $"no credentials for bot '{bot}'. Run `dotnet run notify-bot.cs -- set-key --bot {bot}`, " +
+                $"or set {UrlVariable(bot)} and {AuthVariable(bot)}.");
+        }
+
+        var mode = File.GetUnixFileMode(path);
+        var unsafeBits = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+        if ((mode & unsafeBits) != 0)
+        {
+            return new(null,
+                $"{path} is accessible by group or others (mode {Mode(mode)}). " +
+                "It must be 0600; run `chmod 600` on it.");
+        }
+
+        try
+        {
+            return Parse(File.ReadAllText(path), $"file {path} (mode {Mode(mode)})");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(null, $"could not read {path}: {ex.Message}");
+        }
+    }
+
+    private static CredentialLookup Parse(string json, string source)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("url", out var url) &&
+                root.TryGetProperty("auth", out var auth) &&
+                url.GetString() is { Length: > 0 } urlValue &&
+                auth.GetString() is { Length: > 0 } authValue)
+            {
+                return new(new BotCredentials(urlValue, authValue, source), null);
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through to the shared error.
+        }
+
+        return new(null, $"stored credentials in {source} must be JSON with non-empty \"url\" and \"auth\" strings.");
+    }
+
+    internal static bool Save(string bot, string url, string auth, out string message)
+    {
+        var json = new JsonObject { ["url"] = url, ["auth"] = auth }.ToJsonString();
+
+        if (OperatingSystem.IsMacOS() && !UseFileStore())
+        {
+            // Piping the value twice satisfies security's prompt and retype
+            // prompt, so the secret never appears in the process arguments.
+            var result = RunSecurity(
+                ["add-generic-password", "-U", "-s", ServiceName, "-a", bot, "-w"],
+                json + "\n" + json + "\n");
+            if (result.ExitCode != 0)
+            {
+                message = $"could not write the macOS Keychain: {CleanSecurityError(result.StdErr)}";
+                return false;
+            }
+
+            message = $"stored credentials for '{bot}' in the macOS Keychain (service {ServiceName}, account {bot}).";
+            return true;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var path = ConfigPath(bot);
+            var fileOptions = new FileStreamOptions
+            {
+                Mode = FileMode.Create,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            };
+            using (var stream = new FileStream(path, fileOptions))
+            {
+                var bytes = Encoding.UTF8.GetBytes(json);
+                stream.Write(bytes);
+            }
+
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            message = $"stored credentials for '{bot}' in {path} (mode 0600).";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            message = $"could not write {ConfigPath(bot)}: {ex.Message}";
+            return false;
+        }
+    }
+
+    internal static bool Clear(string bot, out string message)
+    {
+        var removed = new List<string>();
+
+        if (OperatingSystem.IsMacOS() && !UseFileStore())
+        {
+            var result = RunSecurity(
+                ["delete-generic-password", "-s", ServiceName, "-a", bot],
+                null);
+            if (result.ExitCode == 0)
+            {
+                removed.Add($"macOS Keychain (service {ServiceName}, account {bot})");
+            }
+        }
+
+        var path = ConfigPath(bot);
+        if (File.Exists(path))
+        {
+            try
+            {
+                File.Delete(path);
+                removed.Add($"file {path}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                message = $"could not delete {path}: {ex.Message}";
+                return false;
+            }
+        }
+
+        message = removed.Count == 0
+            ? $"no stored credentials for '{bot}'."
+            : $"removed credentials for '{bot}' from {string.Join(" and ", removed)}.";
+        return true;
+    }
+
+    private static (int ExitCode, string StdOut, string StdErr) RunSecurity(string[] arguments, string? stdin)
+    {
+        try
+        {
+            var start = new ProcessStartInfo("/usr/bin/security")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            foreach (var argument in arguments)
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using var process = Process.Start(start);
+            if (process is null)
+            {
+                return (-1, string.Empty, "could not start /usr/bin/security");
+            }
+
+            if (stdin is not null)
+            {
+                process.StandardInput.Write(stdin);
+            }
+
+            process.StandardInput.Close();
+            var stdout = process.StandardOutput.ReadToEnd();
+            var stderr = process.StandardError.ReadToEnd();
+            if (!process.WaitForExit(5000))
+            {
+                process.Kill(entireProcessTree: true);
+                return (-1, string.Empty, "security did not answer within 5s");
+            }
+
+            return (process.ExitCode, stdout, stderr);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return (-1, string.Empty, ex.Message);
+        }
+    }
+
+    private static string CleanSecurityError(string stderr)
+    {
+        var line = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "unknown error";
+        return line.Trim();
+    }
+
+    private static string Mode(UnixFileMode mode) =>
+        "0" + Convert.ToString((int)mode & 0x1FF, 8).PadLeft(3, '0');
+}
+
+/// <summary>set-key, show-config and clear-key for storing credentials.</summary>
+internal static class NotifyBotCli
+{
+    internal static readonly HashSet<string> Subcommands = ["set-key", "show-config", "clear-key"];
+
+    internal static async Task<int> RunAsync(string[] args)
+    {
+        var command = args[0];
+        var bot = CredentialStore.DefaultBot;
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] == "--bot")
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Console.Error.WriteLine("--bot needs a name.");
+                    return 2;
+                }
+
+                bot = args[++i];
+            }
+            else
+            {
+                Console.Error.WriteLine($"Unknown option: {args[i]}");
+                return 2;
+            }
+        }
+
+        var botName = CredentialStore.NormalizeBot(bot);
+        if (botName is null)
+        {
+            Console.Error.WriteLine("Bot name may only use letters, digits, dot, dash, and underscore.");
+            return 2;
+        }
+
+        switch (command)
+        {
+            case "set-key":
+            {
+                var url = ReadHidden("Webhook URL: ");
+                var auth = ReadHidden("Authorization header value: ");
+                if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
+                {
+                    Console.Error.WriteLine("Both values are required; nothing was stored.");
+                    return 1;
+                }
+
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) ||
+                    (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+                {
+                    Console.Error.WriteLine("The webhook URL must be absolute and start with http:// or https://.");
+                    return 1;
+                }
+
+                if (!CredentialStore.Save(botName, url, auth, out var message))
+                {
+                    Console.Error.WriteLine(message);
+                    return 1;
+                }
+
+                Console.WriteLine(message);
+                return 0;
+            }
+
+            case "show-config":
+            {
+                var lookup = CredentialStore.Load(botName);
+                if (lookup.Credentials is null)
+                {
+                    Console.Error.WriteLine(lookup.Error);
+                    return 1;
+                }
+
+                Console.WriteLine($"bot: {botName}");
+                Console.WriteLine($"found in: {lookup.Credentials.Source}");
+                Console.WriteLine("webhook URL and Authorization value: present (not shown)");
+                return 0;
+            }
+
+            case "clear-key":
+            {
+                if (!CredentialStore.Clear(botName, out var message))
+                {
+                    Console.Error.WriteLine(message);
+                    return 1;
+                }
+
+                Console.WriteLine(message);
+                return 0;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown command: {command}");
+                return 2;
+        }
+    }
+
+    private static string ReadHidden(string label)
+    {
+        Console.Write(label);
+        Console.Out.Flush();
+
+        // Redirected input means a test or script; no echo to hide.
+        if (Console.IsInputRedirected)
+        {
+            var redirected = Console.ReadLine() ?? string.Empty;
+            Console.WriteLine();
+            return redirected;
+        }
+
+        var value = new StringBuilder();
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Enter)
+            {
+                break;
+            }
+
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (value.Length > 0)
+                {
+                    value.Length--;
+                }
+
+                continue;
+            }
+
+            if (!char.IsControl(key.KeyChar))
+            {
+                value.Append(key.KeyChar);
+            }
+        }
+
+        Console.WriteLine();
+        return value.ToString();
+    }
 }

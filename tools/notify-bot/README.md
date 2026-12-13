@@ -2,13 +2,14 @@
 
 A tiny [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server
 that lets a coding agent wake a Grok Bot assistant when work finishes, gets
-blocked, fails, or makes progress. It is one C# file, run by the .NET SDK as a file-based
-app, and speaks MCP over standard input and output (stdio).
+blocked, fails, or makes progress. It is one C# file, run by the .NET SDK as a
+file-based app, and speaks MCP over standard input and output (stdio).
 
-The tool posts a small JSON (JavaScript Object Notation) body to the bot's
-authenticated webhook and reports the HTTP (Hypertext Transfer Protocol) status
-back to the agent. It is the replacement for the removed `notify-bot` shell
-helper.
+The `notify_bot` tool posts a small JSON (JavaScript Object Notation) body to
+the bot's authenticated webhook and reports the HTTP (Hypertext Transfer
+Protocol) status back to the agent. The same file also has a few commands for
+storing the webhook credentials securely. It replaces the removed `notify-bot`
+shell helper.
 
 ## Requirements
 
@@ -28,26 +29,26 @@ curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --qua
 11.0.x feature band may serve the build but a preview or release candidate
 never will.
 
-The first run restores the two NuGet packages and can take a few seconds. Build
-output is kept off stdout so it cannot corrupt the MCP stream.
+## Where the credentials come from
 
-## Configuration
+The default bot name is `jarvis`; `--bot <name>` or the tool's `bot` parameter
+selects another one. For each bot, the lookup order is:
 
-Everything comes from the environment of the process that starts the server.
-Nothing is read from files, and the Authorization value is never logged or
-returned.
+1. Environment variables. The default bot uses `GROKBOT_WEBHOOK_URL` and
+   `GROKBOT_WEBHOOK_AUTH`; a named bot uses the uppercase suffix, with dashes
+   and dots turned into underscores (bot `ci-east` reads
+   `GROKBOT_WEBHOOK_URL_CI_EAST` and `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is
+   the override for CI and one-off runs.
+2. macOS: a Keychain generic password with service `grokbot-webhook` and
+   account `<bot>`, holding a JSON object with `url` and `auth` fields.
+3. Linux and Windows Subsystem for Linux 2 (WSL2): a file at
+   `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` with the same JSON
+   shape. The file must have mode `0600`; a group- or world-readable file is
+   refused with a clear error instead of being used.
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `GROKBOT_WEBHOOK_URL` | yes | Absolute `http(s)` URL of the Grok Bot webhook routine. |
-| `GROKBOT_WEBHOOK_AUTH` | yes | The whole `Authorization` header value, for example `Bearer <token>`. |
-
-For more than one bot, append an uppercase name to both variables, for example
-`GROKBOT_WEBHOOK_URL_CI` and `GROKBOT_WEBHOOK_AUTH_CI`, and pass `bot: "ci"`.
-The unnamed pair is the default.
-
-If a variable is missing, the server still starts; the tool returns a clear
-error naming the missing variable.
+The Authorization header value is never logged, printed, or put in a command
+line. If no source has credentials, the server still starts and the tool returns
+a clear error telling you to run `set-key`.
 
 ## Tool
 
@@ -59,7 +60,7 @@ error naming the missing variable.
 | `summary` | string | yes | One or two sentences on what happened or what is needed. |
 | `link` | string | no | URL (Uniform Resource Locator) with detail, such as the pull request. |
 | `source` | string | no | Source label, such as the repository or thread name. |
-| `bot` | string | no | Named bot suffix: reads `GROKBOT_WEBHOOK_URL_<NAME>` and `GROKBOT_WEBHOOK_AUTH_<NAME>`. |
+| `bot` | string | no | Bot name; default `jarvis`. |
 
 The request body looks like:
 
@@ -72,10 +73,49 @@ A non-success response returns the status and the first part of the body. The
 timeout is 10 seconds and a network error is retried once. The tool never throws
 into the MCP host.
 
+## Storing credentials on a machine
+
+Run these from a shell; the secret prompts do not echo:
+
+```sh
+# Ask for the webhook URL and Authorization value, then store them.
+dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- set-key
+
+# Same, for a named bot.
+dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- set-key --bot ci-east
+
+# Show where the credentials were found, without printing them.
+dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- show-config
+
+# Remove the stored credentials (environment variables are untouched).
+dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs -- clear-key
+```
+
+On macOS, `set-key` writes the Keychain item with `/usr/bin/security`, passing
+the JSON through standard input so it stays out of process lists and shell
+history. On Linux and WSL2 it writes the `0600` file under the config
+directory. Set `GROKBOT_FORCE_FILE=1` to use the file store on macOS too; that
+is mainly for testing.
+
+### Setting up a machine
+
+1. Open the Grok Bot routine's sidebar and copy the Webhook URL and the full
+   Authorization header value.
+2. Run `set-key` on that machine and paste both values at the hidden prompts.
+3. Run `show-config` and confirm it reports the expected source, for example
+   `macOS Keychain` or the `0600` file path, without showing the values.
+
+If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
+repository's `.gitignore` so the credential file cannot be committed.
+
 ## Register it
 
-Replace `/Users/you/dotfiles` with the real checkout path, and the URL and
-Authorization with real values. Keep secrets out of git.
+These snippets carry no secrets and no environment values, because the client
+configuration may live in this dotfiles repository. Credentials come from the
+Keychain or the `0600` file, or from environment variables exported in the
+shell that starts the client.
+
+Replace `/Users/you/dotfiles` with the real checkout path.
 
 ### T3 Code
 
@@ -87,11 +127,7 @@ agent calls `t3_mcp_server_update`). The entry it takes:
   "name": "notify-bot",
   "server": {
     "command": "dotnet",
-    "args": ["run", "/Users/you/dotfiles/tools/notify-bot/notify-bot.cs"],
-    "env": {
-      "GROKBOT_WEBHOOK_URL": "https://grok.example/webhook",
-      "GROKBOT_WEBHOOK_AUTH": "Bearer replace-me"
-    }
+    "args": ["run", "/Users/you/dotfiles/tools/notify-bot/notify-bot.cs"]
   }
 }
 ```
@@ -106,10 +142,6 @@ Merge this into `opencode.json`:
     "notify-bot": {
       "type": "local",
       "command": ["dotnet", "run", "/Users/you/dotfiles/tools/notify-bot/notify-bot.cs"],
-      "environment": {
-        "GROKBOT_WEBHOOK_URL": "https://grok.example/webhook",
-        "GROKBOT_WEBHOOK_AUTH": "Bearer replace-me"
-      },
       "enabled": true
     }
   }
@@ -119,15 +151,14 @@ Merge this into `opencode.json`:
 ### Claude Code
 
 ```sh
-claude mcp add notify-bot \
-  --env GROKBOT_WEBHOOK_URL=https://grok.example/webhook \
-  --env GROKBOT_WEBHOOK_AUTH='Bearer replace-me' \
-  -- dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs
+claude mcp add notify-bot -- dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs
 ```
 
 ## Try it by hand
 
-Point the variables at a throwaway local listener, then run the server with
-`dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs` and speak MCP
-over stdio. The MCP Inspector (`npx @modelcontextprotocol/inspector`) works too.
-Do not point it at the real webhook while testing.
+Point the credentials at a throwaway local listener, for example with
+`GROKBOT_WEBHOOK_URL` and `GROKBOT_WEBHOOK_AUTH` in the environment, then run
+the server with `dotnet run /Users/you/dotfiles/tools/notify-bot/notify-bot.cs`
+and speak MCP over stdio. The MCP Inspector
+(`npx @modelcontextprotocol/inspector`) works too. Use fake values; do not point
+a test at the real webhook.
