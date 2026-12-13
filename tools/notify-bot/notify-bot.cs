@@ -71,7 +71,7 @@ public sealed class NotifyBotTools
         [Description("One or two sentences on what happened or what is needed.")] string summary,
         [Description("Optional URL with more detail, such as a pull request.")] string? link = null,
         [Description("Optional source label, such as the repo or thread name.")] string? source = null,
-        [Description("Optional bot name (default jarvis); credentials come from the environment, Keychain, or a 0600 config file.")] string? bot = null,
+        [Description("Optional bot name (default jarvis); credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))

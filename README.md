@@ -7,7 +7,8 @@ My agent config for OpenCode, run through T3 Code.
 | `AGENTS.md` | The instructions every agent loads. |
 | `LESSONS.md` | Rules that cost something to learn, with the evidence and what enforces them. |
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
-| `opencode.json` | The Roslynk MCP server for OpenCode, plus its default and small models. |
+| `opencode.json` | The Roslynk and notify-bot MCP servers for OpenCode, plus its default and small models. |
+| `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with Keychain, Credential Manager, or `0600` file storage for the credentials. |
 | `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, the rules and settings into `~/.claude`. |
@@ -38,9 +39,9 @@ canonical checkout (`$DOTFILES_DIR`, default `~/dotfiles`) may install;
 
 `install.sh` also removes the skill links an older version put in
 `~/.claude/skills`; skills are linked for OpenCode only now. Claude Code does
-not read `opencode.json`, so OpenCode gets Roslynk from that file and T3's
-Claude reviews use whatever user-scope MCP servers you registered yourself.
-`install.sh` never touches Claude's MCP config.
+not read `opencode.json`, so OpenCode gets Roslynk and notify-bot from that file
+and T3's Claude reviews use whatever user-scope MCP servers you registered
+yourself. `install.sh` never touches Claude's MCP config.
 
 Add something back only when you miss it, and say what happened that made you
 miss it. The previous setup is in git history and the `v2-full-2026-11-24` tag.

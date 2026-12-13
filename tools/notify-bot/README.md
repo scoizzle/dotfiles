@@ -34,6 +34,10 @@ Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.
 ./dotnet-install.ps1 -Channel 11.0 -Quality GA
 ```
 
+The user-local installer only changes `PATH` for its own process, so add
+`$HOME/.dotnet` to `PATH` in your shell profile on macOS and Linux (Windows
+normally puts `dotnet` on the machine path already).
+
 `global.json` next to the file pins SDK `11.0.101` with
 `"rollForward": "latestFeature"` and `"allowPrerelease": false`, so a newer
 11.0.x feature band may serve the build but a preview or release candidate
