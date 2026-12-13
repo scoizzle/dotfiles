@@ -2,8 +2,8 @@
 
 A tiny [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server
 that lets a coding agent wake a Grok Bot assistant when work finishes, gets
-blocked, fails, or makes progress. It is one C# file, built into a self-contained
-binary, and speaks MCP over standard input and output (stdio).
+blocked, fails, or makes progress. It is one C# file, built into a native binary,
+and speaks MCP over standard input and output (stdio).
 
 The `notify_bot` tool posts a small JSON (JavaScript Object Notation) body to
 the bot's authenticated webhook and reports the HTTP (Hypertext Transfer
@@ -17,8 +17,11 @@ Clients launch the published binary, not `dotnet run`. That avoids the caller's
 project, `global.json`, concurrent builds, and build output touching the MCP
 stream.
 
-The build needs the .NET 11 **stable** SDK (software development kit). The
-binary itself is self-contained, so the client does not need .NET on its path.
+The build needs the .NET 11 **stable** SDK (software development kit). It
+publishes native AOT (ahead-of-time compilation) when the platform's C
+toolchain is present, and falls back to a self-contained single file when it is
+not; the scripts say which one they built. Either binary runs without .NET on
+the client's path.
 
 macOS, Linux, and Windows Subsystem for Linux 2 (WSL2):
 
@@ -75,14 +78,18 @@ selects another one. For each bot, the lookup order is:
    and dots turned into underscores (bot `ci-east` reads
    `GROKBOT_WEBHOOK_URL_CI_EAST` and `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is
    the override for CI and one-off runs.
-2. macOS: a Keychain generic password with service `grokbot-webhook` and
-   account `<bot>`, holding a JSON object with `url` and `auth` fields.
+2. macOS, Linux, and WSL2: a file at
+   `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` holding a JSON object
+   with `url` and `auth` fields. The directory is `0700` and the file must be
+   `0600`; a group- or world-readable file is refused with a clear error
+   instead of being used.
 3. Windows: a Windows Credential Manager generic credential with target
    `grokbot-webhook:<bot>`, holding the same JSON.
-4. Linux and WSL2: a file at
-   `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` with the same JSON
-   shape. The file must have mode `0600`; a group- or world-readable file is
-   refused with a clear error instead of being used.
+
+macOS and Linux share the file store on purpose: it never prompts, works
+headless over a terminal or automation, and behaves the same on both systems.
+The protection is file permissions only. Another process running as the same
+user can read the file.
 
 The Authorization header value is never logged, printed, or put in a command
 line. Surrounding whitespace is trimmed and an embedded CR or LF is rejected.
@@ -140,15 +147,10 @@ The same commands work in PowerShell on Windows:
 & "$env:LOCALAPPDATA\notify-bot\notify-bot.exe" clear-key
 ```
 
-On macOS, `set-key` writes the Keychain item through the Security framework, so
-long values work and no command line tool prompts for the secret. On Windows it
-writes a Credential Manager generic credential through `advapi32.dll`. On Linux
-and WSL2 it writes a temporary `0600` file and renames it into place, so a
-pre-existing `0644` file never holds the new value while readable.
-
-Set `GROKBOT_FORCE_FILE=1` to use the file store instead of the Keychain on
-macOS; that is mainly for testing. The flag is ignored on Windows, which always
-uses Credential Manager.
+On macOS, Linux, and WSL2, `set-key` creates the `grokbot/` directory as `0700`,
+writes a temporary `0600` file, and renames it into place, so a pre-existing
+`0644` file never holds the new value while readable. On Windows it writes a
+Credential Manager generic credential through `advapi32.dll`.
 
 ### Setting up a machine
 
@@ -157,8 +159,8 @@ uses Credential Manager.
    Authorization header value.
 3. Run `set-key` on that machine and paste both values at the hidden prompts.
 4. Run `show-config` and confirm it reports the expected source, for example
-   `macOS Keychain`, `Windows Credential Manager`, or the `0600` file path,
-   without showing the values.
+   the `0600` file path or `Windows Credential Manager`, without showing the
+   values.
 
 If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
 repository's `.gitignore` so the credential file cannot be committed.

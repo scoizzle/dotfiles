@@ -5,7 +5,7 @@ Usage: python smoke.py <directory containing notify-bot[.exe]>
 
 Runs the MCP handshake from a directory with a hostile .csproj and global.json,
 starts several servers concurrently, and round-trips fake credentials through
-the platform store (Keychain, Credential Manager, or the 0600 file). No real
+the platform store (Credential Manager on Windows, the 0600 file elsewhere). No real
 webhook is contacted.
 """
 
@@ -160,11 +160,13 @@ def main():
         tool = tools_list(hostile)
         print("tools/list:", tool["name"])
 
-        for _ in range(4):
-            proc = start(hostile)
-            try:
+        # Start them all first, so the handshakes really overlap.
+        concurrent = [start(hostile) for _ in range(4)]
+        try:
+            for proc in concurrent:
                 handshake(proc)
-            finally:
+        finally:
+            for proc in concurrent:
                 stop(proc)
         print("concurrent starts: 4 passed")
 
@@ -172,11 +174,8 @@ def main():
         auth = "Bearer " + "Z" * 540
         config_home = Path(temp) / "config"
         config_home.mkdir()
-        force_file = os.environ.get("SMOKE_FORCE_FILE") == "1"
-        unix_file = sys.platform.startswith("linux") or force_file
+        unix_file = os.name != "nt"
         file_env = {"XDG_CONFIG_HOME": str(config_home)} if unix_file else {}
-        if force_file:
-            file_env["GROKBOT_FORCE_FILE"] = "1"
 
         try:
             stored = cli(["set-key", "--bot", bot], f"{hook}\n{auth}\n", file_env)
@@ -190,8 +189,7 @@ def main():
             shown = cli(["show-config", "--bot", bot], None, file_env)
             assert shown.returncode == 0, shown.stderr
             assert bot in shown.stdout and auth not in shown.stdout and hook not in shown.stdout
-            source = "file " if unix_file else (
-                "macOS Keychain" if sys.platform == "darwin" else "Windows Credential Manager")
+            source = "file " if unix_file else "Windows Credential Manager"
             assert source in shown.stdout, shown.stdout
             print("credential store:", source.strip())
 
@@ -202,6 +200,8 @@ def main():
 
             if unix_file:
                 path = config_home / "grokbot" / f"{bot}.json"
+                assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700, oct(
+                    stat.S_IMODE(path.parent.stat().st_mode))
                 mode = stat.S_IMODE(path.stat().st_mode)
                 assert mode == 0o600, oct(mode)
                 assert auth in path.read_text()
@@ -217,6 +217,14 @@ def main():
                 assert stat.S_IMODE(path.stat().st_mode) == 0o600
                 assert auth in path.read_text()
                 print("existing 0644 file replaced at 0600: passed")
+
+                # A non-string field must be a clear error, not a crash.
+                path.write_text(json.dumps({"url": 123, "auth": "Bearer old"}))
+                os.chmod(path, 0o600)
+                bad = cli(["show-config", "--bot", bot], None, file_env)
+                assert bad.returncode != 0 and "JSON" in bad.stderr, bad.stderr
+                assert "Traceback" not in bad.stderr, bad.stderr
+                print("non-string stored value rejected: passed")
         finally:
             cli(["clear-key", "--bot", bot], None, file_env)
             after = cli(["show-config", "--bot", bot], None, file_env)

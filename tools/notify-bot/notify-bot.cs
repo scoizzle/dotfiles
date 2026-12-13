@@ -2,6 +2,8 @@
 #:package ModelContextProtocol@2.4.1
 #:package Microsoft.Extensions.Hosting@10.0.14
 #:property TargetFramework=net11.0
+#:property PublishAot=true
+#:property AllowUnsafeBlocks=true
 
 // notify-bot: a stdio MCP (Model Context Protocol) server that wakes a Grok Bot
 // assistant through its authenticated webhook, plus a small command line for
@@ -12,7 +14,6 @@
 // `dotnet run --file notify-bot.cs` only while developing.
 
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -202,15 +203,13 @@ internal sealed record CredentialLookup(BotCredentials? Credentials, string? Err
 
 /// <summary>
 /// Finds a bot's URL and Authorization value in this order: environment,
-/// macOS Keychain, Windows Credential Manager, then a 0600 JSON file under the
-/// XDG config directory on Unix. Nothing here writes to stdout, so it is safe
-/// inside the MCP server.
+/// macOS and Linux, or Windows Credential Manager on Windows, after the
+/// environment. Nothing here writes to stdout, so it is safe inside the MCP
+/// server.
 /// </summary>
 internal static class CredentialStore
 {
     internal const string DefaultBot = "jarvis";
-    internal const string ServiceName = "grokbot-webhook";
-    internal const string ForceFileVariable = "GROKBOT_FORCE_FILE";
 
     internal static string? NormalizeBot(string? bot)
     {
@@ -246,11 +245,6 @@ internal static class CredentialStore
             "grokbot");
 
     internal static string ConfigPath(string bot) => Path.Combine(ConfigDirectory, $"{bot}.json");
-
-    /// <summary>Force the file store on Unix only; Windows always uses Credential Manager.</summary>
-    internal static bool UseFileStore() =>
-        !OperatingSystem.IsWindows() &&
-        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ForceFileVariable));
 
     internal static bool TryValidateWebhookUrl(string raw, out string? error)
     {
@@ -313,34 +307,12 @@ internal static class CredentialStore
             return new(new BotCredentials(url.Trim(), envAuth, $"environment variables {urlVariable} and {authVariable}"), null);
         }
 
-        if (OperatingSystem.IsMacOS() && !UseFileStore())
-        {
-            var keychain = LoadFromKeychain(bot);
-            if (keychain.Credentials is not null || keychain.Error is not null)
-            {
-                return keychain;
-            }
-        }
-
         if (OperatingSystem.IsWindows())
         {
             return LoadFromCredentialManager(bot);
         }
 
         return LoadFromFile(bot);
-    }
-
-    internal static CredentialLookup LoadFromKeychain(string bot)
-    {
-        var result = MacKeychain.Read(bot);
-        if (result.Json is null)
-        {
-            return result.Error is null
-                ? new(null, null)
-                : new(null, result.Error);
-        }
-
-        return Parse(result.Json, $"macOS Keychain (service {ServiceName}, account {bot})");
     }
 
     internal static CredentialLookup LoadFromCredentialManager(string bot)
@@ -399,6 +371,8 @@ internal static class CredentialStore
             if (root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("url", out var url) &&
                 root.TryGetProperty("auth", out var auth) &&
+                url.ValueKind == JsonValueKind.String &&
+                auth.ValueKind == JsonValueKind.String &&
                 url.GetString() is { } urlValue &&
                 auth.GetString() is { } authValue)
             {
@@ -428,13 +402,6 @@ internal static class CredentialStore
     {
         var json = new JsonObject { ["url"] = url, ["auth"] = auth }.ToJsonString();
 
-        if (OperatingSystem.IsMacOS() && !UseFileStore())
-        {
-            var error = MacKeychain.Write(bot, json);
-            message = error ?? $"stored credentials for '{bot}' in the macOS Keychain (service {ServiceName}, account {bot}).";
-            return error is null;
-        }
-
         if (OperatingSystem.IsWindows())
         {
             var result = WindowsCredentialManager.Write(bot, json);
@@ -446,6 +413,8 @@ internal static class CredentialStore
         try
         {
             Directory.CreateDirectory(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            // Tighten an existing directory too; the file protection relies on it.
+            File.SetUnixFileMode(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var path = ConfigPath(bot);
             // Create the secret-bearing file at 0600 and rename it into place,
             // so an older 0644 file never holds the new value while readable.
@@ -488,21 +457,6 @@ internal static class CredentialStore
     internal static bool Clear(string bot, out string message)
     {
         var removed = new List<string>();
-
-        if (OperatingSystem.IsMacOS() && !UseFileStore())
-        {
-            var deleted = MacKeychain.Delete(bot);
-            if (deleted.Error is not null)
-            {
-                message = deleted.Error;
-                return false;
-            }
-
-            if (deleted.Removed)
-            {
-                removed.Add($"macOS Keychain (service {ServiceName}, account {bot})");
-            }
-        }
 
         if (OperatingSystem.IsWindows())
         {
@@ -548,203 +502,10 @@ internal static class CredentialStore
 }
 
 /// <summary>
-/// macOS Keychain generic passwords through the Security framework, so the
-/// value is written and read without the `security` command line tool (which
-/// prompts on a TTY and truncates long password data).
-/// </summary>
-internal static class MacKeychain
-{
-    private const string CoreFoundationPath = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
-    private const string SecurityPath = "/System/Library/Frameworks/Security.framework/Security";
-    private const uint Utf8Encoding = 0x08000100;
-    private const int ErrSecSuccess = 0;
-    private const int ErrSecItemNotFound = -25300;
-    private const int ErrSecDuplicateItem = -25299;
-
-    private static readonly IntPtr CoreFoundation = NativeLibrary.Load(CoreFoundationPath);
-    private static readonly IntPtr Security = NativeLibrary.Load(SecurityPath);
-    private static readonly IntPtr DictionaryKeyCallbacks =
-        NativeLibrary.GetExport(CoreFoundation, "kCFTypeDictionaryKeyCallBacks");
-    private static readonly IntPtr DictionaryValueCallbacks =
-        NativeLibrary.GetExport(CoreFoundation, "kCFTypeDictionaryValueCallBacks");
-    private static readonly IntPtr Class = Symbol("kSecClass");
-    private static readonly IntPtr ClassGenericPassword = Symbol("kSecClassGenericPassword");
-    private static readonly IntPtr AttrService = Symbol("kSecAttrService");
-    private static readonly IntPtr AttrAccount = Symbol("kSecAttrAccount");
-    private static readonly IntPtr ValueData = Symbol("kSecValueData");
-    private static readonly IntPtr ReturnData = Symbol("kSecReturnData");
-    private static readonly IntPtr MatchLimit = Symbol("kSecMatchLimit");
-    private static readonly IntPtr MatchLimitOne = Symbol("kSecMatchLimitOne");
-    private static readonly IntPtr True = Marshal.ReadIntPtr(NativeLibrary.GetExport(CoreFoundation, "kCFBooleanTrue"));
-
-    private static IntPtr Symbol(string name) => Marshal.ReadIntPtr(NativeLibrary.GetExport(Security, name));
-
-    internal static (string? Json, string? Error) Read(string bot)
-    {
-        using var scope = new CfObjects();
-        var query = scope.NewDictionary();
-        scope.Set(query, Class, ClassGenericPassword);
-        scope.Set(query, AttrService, scope.NewString(CredentialStore.ServiceName));
-        scope.Set(query, AttrAccount, scope.NewString(bot));
-        scope.Set(query, ReturnData, True);
-        scope.Set(query, MatchLimit, MatchLimitOne);
-
-        var status = SecItemCopyMatching(query, out var data);
-        if (status == ErrSecItemNotFound)
-        {
-            return (null, null);
-        }
-
-        if (status != ErrSecSuccess)
-        {
-            return (null, $"macOS Keychain read failed with status {status}.");
-        }
-
-        try
-        {
-            var length = CFDataGetLength(data);
-            if (length <= 0)
-            {
-                return (null, "the macOS Keychain item is empty or unreadable.");
-            }
-
-            var bytes = new byte[(int)length];
-            Marshal.Copy(CFDataGetBytePtr(data), bytes, 0, bytes.Length);
-            return (Encoding.UTF8.GetString(bytes), null);
-        }
-        finally
-        {
-            CFRelease(data);
-        }
-    }
-
-    internal static string? Write(string bot, string json)
-    {
-        using var scope = new CfObjects();
-        var service = scope.NewString(CredentialStore.ServiceName);
-        var account = scope.NewString(bot);
-        var data = scope.NewData(Encoding.UTF8.GetBytes(json));
-
-        var attributes = scope.NewDictionary();
-        scope.Set(attributes, Class, ClassGenericPassword);
-        scope.Set(attributes, AttrService, service);
-        scope.Set(attributes, AttrAccount, account);
-        scope.Set(attributes, ValueData, data);
-
-        var status = SecItemAdd(attributes, IntPtr.Zero);
-        if (status == ErrSecDuplicateItem)
-        {
-            var query = scope.NewDictionary();
-            scope.Set(query, Class, ClassGenericPassword);
-            scope.Set(query, AttrService, service);
-            scope.Set(query, AttrAccount, account);
-
-            var update = scope.NewDictionary();
-            scope.Set(update, ValueData, data);
-            status = SecItemUpdate(query, update);
-        }
-
-        return status == ErrSecSuccess
-            ? null
-            : $"macOS Keychain write failed with status {status}.";
-    }
-
-    internal static (bool Removed, string? Error) Delete(string bot)
-    {
-        using var scope = new CfObjects();
-        var query = scope.NewDictionary();
-        scope.Set(query, Class, ClassGenericPassword);
-        scope.Set(query, AttrService, scope.NewString(CredentialStore.ServiceName));
-        scope.Set(query, AttrAccount, scope.NewString(bot));
-
-        var status = SecItemDelete(query);
-        return status switch
-        {
-            ErrSecSuccess => (true, null),
-            ErrSecItemNotFound => (false, null),
-            _ => (false, $"macOS Keychain delete failed with status {status}."),
-        };
-    }
-
-    private sealed class CfObjects : IDisposable
-    {
-        private readonly List<IntPtr> _objects = [];
-
-        internal IntPtr NewDictionary()
-        {
-            var dictionary = CFDictionaryCreateMutable(IntPtr.Zero, 0, DictionaryKeyCallbacks, DictionaryValueCallbacks);
-            _objects.Add(dictionary);
-            return dictionary;
-        }
-
-        internal IntPtr NewString(string value)
-        {
-            var cfString = CFStringCreateWithCString(IntPtr.Zero, value, Utf8Encoding);
-            _objects.Add(cfString);
-            return cfString;
-        }
-
-        internal IntPtr NewData(byte[] bytes)
-        {
-            var cfData = CFDataCreate(IntPtr.Zero, bytes, bytes.Length);
-            _objects.Add(cfData);
-            return cfData;
-        }
-
-        internal void Set(IntPtr dictionary, IntPtr key, IntPtr value) =>
-            CFDictionarySetValue(dictionary, key, value);
-
-        public void Dispose()
-        {
-            for (var i = _objects.Count - 1; i >= 0; i--)
-            {
-                CFRelease(_objects[i]);
-            }
-
-            _objects.Clear();
-        }
-    }
-
-    [DllImport(CoreFoundationPath)]
-    private static extern IntPtr CFStringCreateWithCString(IntPtr allocator, string value, uint encoding);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern IntPtr CFDataCreate(IntPtr allocator, byte[] bytes, nint length);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern IntPtr CFDictionaryCreateMutable(
-        IntPtr allocator, nint capacity, IntPtr keyCallbacks, IntPtr valueCallbacks);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern void CFDictionarySetValue(IntPtr dictionary, IntPtr key, IntPtr value);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern nint CFDataGetLength(IntPtr data);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern IntPtr CFDataGetBytePtr(IntPtr data);
-
-    [DllImport(CoreFoundationPath)]
-    private static extern void CFRelease(IntPtr value);
-
-    [DllImport(SecurityPath)]
-    private static extern int SecItemAdd(IntPtr attributes, IntPtr result);
-
-    [DllImport(SecurityPath)]
-    private static extern int SecItemUpdate(IntPtr query, IntPtr attributesToUpdate);
-
-    [DllImport(SecurityPath)]
-    private static extern int SecItemCopyMatching(IntPtr query, out IntPtr result);
-
-    [DllImport(SecurityPath)]
-    private static extern int SecItemDelete(IntPtr query);
-}
-
-/// <summary>
 /// Windows Credential Manager generic credentials, called through advapi32 so
 /// no extra package is needed. Only invoked on Windows.
 /// </summary>
-internal static class WindowsCredentialManager
+internal static partial class WindowsCredentialManager
 {
     private const uint CredentialTypeGeneric = 1;
     private const uint CredentialPersistLocalMachine = 2;
@@ -844,20 +605,20 @@ internal static class WindowsCredentialManager
         public IntPtr UserName;
     }
 
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredReadW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CredReadW(string target, uint type, uint flags, out IntPtr credential);
+    private static partial bool CredReadW(string target, uint type, uint flags, out IntPtr credential);
 
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredWriteW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CredWriteW(ref Credential credential, uint flags);
+    private static partial bool CredWriteW(ref Credential credential, uint flags);
 
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredDeleteW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CredDeleteW(string target, uint type, uint flags);
+    private static partial bool CredDeleteW(string target, uint type, uint flags);
 
-    [DllImport("advapi32.dll")]
-    private static extern void CredFree(IntPtr buffer);
+    [LibraryImport("advapi32.dll")]
+    private static partial void CredFree(IntPtr buffer);
 }
 
 /// <summary>set-key, show-config and clear-key for storing credentials.</summary>
