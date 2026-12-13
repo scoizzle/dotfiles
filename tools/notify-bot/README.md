@@ -12,15 +12,21 @@ helper.
 
 ## Requirements
 
-- .NET 11 SDK (software development kit). The file targets `net11.0` and uses
-  file-based app directives, so .NET 10 will not build it.
+- .NET 11 **stable** SDK (software development kit). The file targets `net11.0`
+  and uses file-based app directives, so .NET 10 will not build it and a
+  preview or release candidate is not needed.
 
-Check, and if needed install a user-local SDK:
+Check, and if needed install a user-local stable SDK:
 
 ```sh
-dotnet --list-sdks                 # want an 11.0.x line
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --install-dir "$HOME/.dotnet"
+dotnet --list-sdks                 # want 11.0.x stable, no preview or RC
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --quality ga --install-dir "$HOME/.dotnet"
 ```
+
+`global.json` next to the file pins SDK `11.0.101` with
+`"rollForward": "latestFeature"` and `"allowPrerelease": false`, so a newer
+11.0.x feature band may serve the build but a preview or release candidate
+never will.
 
 The first run restores the two NuGet packages and can take a few seconds. Build
 output is kept off stdout so it cannot corrupt the MCP stream.
