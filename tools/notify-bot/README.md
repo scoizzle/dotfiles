@@ -81,21 +81,25 @@ order:
 2. `GROKBOT_BOT`, validated like any bot name. An invalid value fails with a
    clear error instead of falling back.
 3. The configured default bot, stored non-secret. `set-default <name>` writes
-   it and `clear-default` removes it. On macOS, Linux, and WSL2 it is the file
+   it and `clear-default` removes it; `set-default` rejects a name with no
+   stored credentials. On macOS, Linux, and WSL2 it is the file
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/default`; the directory is `0700`
    and the file `0600`. On Windows it is the Credential Manager generic
    credential with target `grokbot-webhook-default`, holding only the name. The
-   first `set-key` on a machine with no stored bots sets it automatically. A
-   configured default that names a bot with no stored credentials is ignored,
-   and `show-config` says so.
+   first `set-key` on a machine with no stored bots sets it automatically. When
+   a second bot is added to a machine that had exactly one bot and no usable
+   default, `set-key` pins that previous only bot so bare calls keep going to
+   it. A configured default that names a bot with no stored credentials is
+   ignored, and `show-config` says so.
 4. The only configured bot, when exactly one bot has stored credentials.
 5. The machine-level environment variables `GROKBOT_WEBHOOK_URL` and
-   `GROKBOT_WEBHOOK_AUTH`, regardless of `GROKBOT_BOT` but only when no explicit
-   bot was given. This path needs no bot name.
+   `GROKBOT_WEBHOOK_AUTH`, when no bot name selected one. This path needs no bot
+   name. An empty `GROKBOT_BOT` counts as unset.
 
-"Configured" means a stored credential: a `<bot>.json` file in the grokbot
-config directory, or on Windows a Credential Manager target
-`grokbot-webhook:<bot>`.
+"Configured" means a stored credential that looks valid: a `<bot>.json` file
+whose name is a bot name and whose JSON has non-empty `url` and `auth` strings,
+or on Windows a Credential Manager target `grokbot-webhook:<bot>`. Dotfiles,
+temporary files, and backup names such as `ci.bak.json` are ignored.
 
 If none of those selects a bot, the command fails closed and lists the
 configured bot names only, never URLs or keys, for example:
@@ -111,22 +115,27 @@ are configured and tells you to run `notify-bot set-key --bot <name>`.
 
 For the selected bot, the lookup order is:
 
-1. Environment variables. The machine-level variables `GROKBOT_WEBHOOK_URL` and
-   `GROKBOT_WEBHOOK_AUTH` apply when no bot was named at all, when `GROKBOT_BOT`
-   named the bot, and when the explicit bot is the machine's resolved default
-   (the configured default or the only configured bot). Any other named bot uses
-   the uppercase suffix, with dashes and dots turned into underscores (bot
-   `ci-east` reads `GROKBOT_WEBHOOK_URL_CI_EAST` and
-   `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is the override for CI and one-off
-   runs.
-2. macOS, Linux, and WSL2: a file at
+1. That bot's own suffixed environment variables, using the uppercase name with
+   dashes and dots turned into underscores (bot `ci-east` reads
+   `GROKBOT_WEBHOOK_URL_CI_EAST` and `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is the
+   override for CI and one-off runs, and it always wins over the stored value.
+2. The machine-level variables `GROKBOT_WEBHOOK_URL` and `GROKBOT_WEBHOOK_AUTH`,
+   but only when the selected bot is the machine's resolved default (the
+   configured default or the only configured bot), or when no bots are stored at
+   all. When `GROKBOT_BOT` or `--bot` selects a non-default bot while other bots
+   are stored, these variables are not used for it. With no bot name at all, they
+   are the only source.
+3. macOS, Linux, and WSL2: a file at
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` holding a JSON object
    with `url` and `auth` fields, and a `labelStripped` marker when `set-key`
    removed a pasted label. The directory is `0700` and the file must be `0600`;
    a group- or world-accessible directory or file is refused with a clear error
    instead of being used.
-3. Windows: a Windows Credential Manager generic credential with target
+4. Windows: a Windows Credential Manager generic credential with target
    `grokbot-webhook:<bot>`, holding the same JSON.
+
+The suffixed and machine-level pairs are checked independently: for each pair,
+either both variables are set or neither is. A half-set pair is an error.
 
 macOS and Linux share the file store on purpose: it never prompts, works
 headless over a terminal or automation, and behaves the same on both systems.
