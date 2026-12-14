@@ -70,7 +70,9 @@ public sealed class NotifyBotTools
         [Description("One or two sentences on what happened or what is needed.")] string summary,
         [Description("Optional URL with more detail, such as a pull request.")] string? link = null,
         [Description("Optional source label, such as the repo or thread name.")] string? source = null,
-        [Description("Optional bot name; credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
+        [Description("Optional bot name. When omitted, the bot is GROKBOT_BOT, then the configured default, " +
+            "then the only configured bot, then machine-level GROKBOT_WEBHOOK_URL and GROKBOT_WEBHOOK_AUTH. " +
+            "Credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))
@@ -78,13 +80,13 @@ public sealed class NotifyBotTools
             return "notify_bot failed: summary is required and must not be blank.";
         }
 
-        var botName = CredentialStore.NormalizeBot(bot);
-        if (botName is null)
+        var selection = CredentialStore.Select(string.IsNullOrWhiteSpace(bot) ? null : bot);
+        if (selection.Error is not null)
         {
-            return "notify_bot failed: bot name may only use letters, digits, dot, dash, and underscore.";
+            return $"notify_bot failed: {selection.Error}";
         }
 
-        var lookup = CredentialStore.Load(botName);
+        var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv, selection.MachineEnvOnStoreFailure);
         if (lookup.Credentials is null)
         {
             return $"notify_bot failed: {lookup.Error}";
@@ -224,33 +226,297 @@ internal sealed record CredentialLookup(BotCredentials? Credentials, string? Err
 /// </summary>
 internal static class CredentialStore
 {
-    internal const string DefaultBot = "jarvis";
+    internal const string EnvBotVariable = "GROKBOT_BOT";
+    internal const string UrlVariableName = "GROKBOT_WEBHOOK_URL";
+    internal const string AuthVariableName = "GROKBOT_WEBHOOK_AUTH";
 
     internal static string? NormalizeBot(string? bot)
     {
-        var name = string.IsNullOrWhiteSpace(bot) ? DefaultBot : bot.Trim().ToLowerInvariant();
-        return name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')
+        var name = bot?.Trim().ToLowerInvariant();
+        return name is { Length: > 0 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')
             ? name
             : null;
     }
 
     internal static string UrlVariable(string bot) =>
-        BotVariable("GROKBOT_WEBHOOK_URL", bot);
+        BotVariable(UrlVariableName, bot);
 
     internal static string AuthVariable(string bot) =>
-        BotVariable("GROKBOT_WEBHOOK_AUTH", bot);
+        BotVariable(AuthVariableName, bot);
 
     private static string BotVariable(string prefix, string bot)
     {
-        if (bot == DefaultBot)
-        {
-            return prefix;
-        }
-
         // Environment variable names cannot hold a dash or dot.
         var suffix = string.Concat(bot.ToUpperInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_'));
         return $"{prefix}_{suffix}";
     }
+
+    internal sealed record BotSelection(
+        string? Bot,
+        string Reason,
+        bool AllowMachineEnv,
+        bool MachineEnvOnStoreFailure,
+        string? Error,
+        string? Note);
+
+    internal const string BotNameError =
+        "bot name may only use letters, digits, dot, dash, and underscore.";
+
+    internal static string DefaultPath => Path.Combine(ConfigDirectory, "default");
+
+    /// <summary>
+    /// Names of the bots that have stored credentials on this machine, sorted,
+    /// without URLs or secrets. Never throws: a read fault comes back as an
+    /// error next to an empty list.
+    /// </summary>
+    internal static List<string> ConfiguredBots(out string? error)
+    {
+        error = null;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var result = WindowsCredentialManager.ListBots();
+            error = result.Error;
+            return result.Bots.Distinct().Order().ToList();
+        }
+
+        var bots = new List<string>();
+        if (!Directory.Exists(ConfigDirectory))
+        {
+            return bots;
+        }
+
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(ConfigDirectory, "*.json"))
+            {
+                var file = Path.GetFileNameWithoutExtension(path);
+                // Filter by name only: dotfiles and temp files start with a
+                // dot, and backup copies end in .bak. The content is checked by
+                // Load for the selected bot, so a corrupt file fails closed
+                // instead of disappearing and letting another bot take over.
+                if (file.StartsWith('.') ||
+                    file.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) ||
+                    NormalizeBot(file) is not { } name)
+                {
+                    continue;
+                }
+
+                bots.Add(name);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"could not list {ConfigDirectory}: {ex.Message}";
+        }
+
+        return bots.Distinct().Order().ToList();
+    }
+
+    internal static bool IsReservedBotName(string name) =>
+        name.StartsWith('.') || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase);
+
+    internal static string? ReadConfiguredDefault()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var result = WindowsCredentialManager.ReadTarget(WindowsCredentialManager.DefaultTarget);
+            return result.Error is null ? NormalizeBot(result.Value) : null;
+        }
+
+        try
+        {
+            return File.Exists(DefaultPath) ? NormalizeBot(File.ReadAllText(DefaultPath)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool WriteConfiguredDefault(string bot, out string message)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var result = WindowsCredentialManager.WriteTarget(WindowsCredentialManager.DefaultTarget, bot);
+            message = result.Error ??
+                $"configured default bot: {bot} (Windows Credential Manager target {WindowsCredentialManager.DefaultTarget}).";
+            return result.Error is null;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(ConfigDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var temporary = Path.Combine(ConfigDirectory, $".default.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                var fileOptions = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                };
+                using (var stream = new FileStream(temporary, fileOptions))
+                {
+                    stream.Write(Encoding.UTF8.GetBytes(bot + "\n"));
+                }
+
+                File.Move(temporary, DefaultPath, overwrite: true);
+                File.SetUnixFileMode(DefaultPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+
+            message = $"configured default bot: {bot} ({DefaultPath}).";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            message = $"could not write {DefaultPath}: {ex.Message}";
+            return false;
+        }
+    }
+
+    internal static bool ClearConfiguredDefault(out string message)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var result = WindowsCredentialManager.DeleteTarget(WindowsCredentialManager.DefaultTarget);
+            if (result.Error is not null)
+            {
+                message = result.Error;
+                return false;
+            }
+
+            message = result.Removed ? "removed configured default bot." : "no configured default bot.";
+            return true;
+        }
+
+        if (!File.Exists(DefaultPath))
+        {
+            message = "no configured default bot.";
+            return true;
+        }
+
+        try
+        {
+            File.Delete(DefaultPath);
+            message = "removed configured default bot.";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            message = $"could not delete {DefaultPath}: {ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Picks the bot to use when a command or tool call did not name one:
+    /// GROKBOT_BOT, then the configured default, then the only configured bot,
+    /// then machine-level environment variables with no bot name. A configured
+    /// default that names a bot with no stored credentials is ignored with a
+    /// note. Fails closed, listing names only, when nothing selects a bot.
+    /// </summary>
+    internal static BotSelection Select(string? explicitBot)
+    {
+        var configured = ConfiguredBots(out var listError);
+        var storedDefault = ReadConfiguredDefault();
+
+        // A listing failure is fatal only when the list is needed to choose.
+        // An explicit bot or GROKBOT_BOT can still use its own credentials.
+        var configuredDefault = listError is null && storedDefault is not null && configured.Contains(storedDefault)
+            ? storedDefault
+            : null;
+        var note = storedDefault is not null && listError is null && configuredDefault is null
+            ? $"configured default '{storedDefault}' is not configured; ignored"
+            : null;
+        var single = listError is null && configured.Count == 1 ? configured[0] : null;
+        var machineDefault = configuredDefault ?? single;
+        var noBotsKnown = listError is null && configured.Count == 0;
+
+        if (explicitBot is not null)
+        {
+            var name = NormalizeBot(explicitBot);
+            if (name is null)
+            {
+                return new(null, "none", false, false, BotNameError, note);
+            }
+
+            // With no usable list, try the store first; if it cannot provide
+            // credentials, the machine-level variables are the same fallback
+            // main had for env-only machines.
+            var allowMachineEnv = listError is null &&
+                (name == machineDefault || noBotsKnown);
+            return new(name, "explicit --bot", allowMachineEnv,
+                listError is not null, null, note);
+        }
+
+        // An empty or blank GROKBOT_BOT means unset, like the other variables.
+        var envBot = Environment.GetEnvironmentVariable(EnvBotVariable);
+        if (!string.IsNullOrWhiteSpace(envBot))
+        {
+            var name = NormalizeBot(envBot);
+            if (name is null)
+            {
+                return new(null, "none", false, false,
+                    $"{EnvBotVariable} is invalid: {BotNameError}", note);
+            }
+
+            var allowMachineEnv = listError is null &&
+                (name == machineDefault || noBotsKnown);
+            return new(name, EnvBotVariable, allowMachineEnv,
+                listError is not null, null, note);
+        }
+
+        if (listError is not null)
+        {
+            // Nothing else selects a bot, so the list is needed now.
+            if (MachineEnvironmentPresent())
+            {
+                return new(null,
+                    $"environment variables {UrlVariableName} and {AuthVariableName} (no bot name)",
+                    true, false, null, null);
+            }
+
+            return new(null, "none", false, false, listError, null);
+        }
+
+        if (configuredDefault is not null)
+        {
+            return new(configuredDefault, "configured default", true, false, null, note);
+        }
+
+        if (single is not null)
+        {
+            return new(single, "only configured bot", true, false, null, note);
+        }
+
+        if (MachineEnvironmentPresent())
+        {
+            return new(null,
+                $"environment variables {UrlVariableName} and {AuthVariableName} (no bot name)",
+                true, false, null, note);
+        }
+
+        var names = string.Join(", ", configured);
+        var error = configured.Count == 0
+            ? "no bot selected: no bots are configured. Run \"notify-bot set-key --bot <name>\" to add one."
+            : $"no bot selected: {configured.Count} bots are configured ({names}). " +
+              $"Pass bot / --bot <name>, set {EnvBotVariable}=<name>, or run \"notify-bot set-default <name>\".";
+        return new(null, "none", false, false, error, note);
+    }
+
+    private static bool MachineEnvironmentPresent() =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(UrlVariableName)) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(AuthVariableName));
 
     internal static string ConfigDirectory =>
         Path.Combine(
@@ -428,36 +694,89 @@ internal static class CredentialStore
         return true;
     }
 
-    internal static CredentialLookup Load(string bot)
+    internal static CredentialLookup Load(
+        string? bot,
+        bool allowMachineEnv,
+        bool machineEnvOnStoreFailure = false)
     {
-        var urlVariable = UrlVariable(bot);
-        var authVariable = AuthVariable(bot);
+        if (bot is null)
+        {
+            var machineOnly = ReadEnvironment(UrlVariableName, AuthVariableName);
+            return machineOnly.Credentials is not null || machineOnly.Error is not null
+                ? machineOnly
+                : new(null, "no bot selected.");
+        }
+
+        // A selected bot's own suffixed variables always come first.
+        var suffixed = ReadEnvironment(UrlVariable(bot), AuthVariable(bot));
+        if (suffixed.Credentials is not null || suffixed.Error is not null)
+        {
+            return suffixed;
+        }
+
+        // The unsuffixed machine variables are a fallback for the machine's
+        // default bot, and for an env-only machine.
+        if (allowMachineEnv)
+        {
+            var machine = ReadEnvironment(UrlVariableName, AuthVariableName);
+            if (machine.Credentials is not null || machine.Error is not null)
+            {
+                return machine;
+            }
+        }
+
+        var stored = OperatingSystem.IsWindows()
+            ? LoadFromCredentialManager(bot)
+            : LoadFromFile(bot);
+
+        if (stored.Credentials is not null)
+        {
+            return stored;
+        }
+
+        // The bot list could not be read, so this bot may be an env-only
+        // machine's name. Fall back after the store fails, and keep the store
+        // error when there is no machine-level credential.
+        if (machineEnvOnStoreFailure)
+        {
+            var machine = ReadEnvironment(UrlVariableName, AuthVariableName);
+            if (machine.Credentials is not null)
+            {
+                return machine;
+            }
+
+            if (machine.Error is not null)
+            {
+                return machine;
+            }
+        }
+
+        return stored;
+    }
+
+    private static CredentialLookup ReadEnvironment(string urlVariable, string authVariable)
+    {
         var url = Environment.GetEnvironmentVariable(urlVariable);
         var auth = Environment.GetEnvironmentVariable(authVariable);
 
-        if (!string.IsNullOrWhiteSpace(url) || !string.IsNullOrWhiteSpace(auth))
+        if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(auth))
         {
-            if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
-            {
-                return new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.");
-            }
-
-            if (!TryNormalizeAuth(auth, out var cleanAuth, out var headerAuth, out var bearerAdded, out var labelStripped, out var authError))
-            {
-                return new(null, $"{authVariable} is invalid: {authError}");
-            }
-
-            return new(new BotCredentials(
-                url.Trim(), cleanAuth, headerAuth, bearerAdded, labelStripped,
-                $"environment variables {urlVariable} and {authVariable}"), null);
+            return new(null, null);
         }
 
-        if (OperatingSystem.IsWindows())
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(auth))
         {
-            return LoadFromCredentialManager(bot);
+            return new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.");
         }
 
-        return LoadFromFile(bot);
+        if (!TryNormalizeAuth(auth, out var cleanAuth, out var headerAuth, out var bearerAdded, out var labelStripped, out var authError))
+        {
+            return new(null, $"{authVariable} is invalid: {authError}");
+        }
+
+        return new(new BotCredentials(
+            url.Trim(), cleanAuth, headerAuth, bearerAdded, labelStripped,
+            $"environment variables {urlVariable} and {authVariable}"), null);
     }
 
     internal static CredentialLookup LoadFromCredentialManager(string bot)
@@ -684,9 +1003,12 @@ internal static partial class WindowsCredentialManager
 
     internal static string Target(string bot) => $"grokbot-webhook:{bot}";
 
-    internal static (string? Json, string? Error) Read(string bot)
+    internal const string DefaultTarget = "grokbot-webhook-default";
+    private const string BotTargetPrefix = "grokbot-webhook:";
+
+    internal static (string? Value, string? Error) ReadTarget(string target)
     {
-        if (!CredReadW(Target(bot), CredentialTypeGeneric, 0, out var pointer))
+        if (!CredReadW(target, CredentialTypeGeneric, 0, out var pointer))
         {
             var code = Marshal.GetLastPInvokeError();
             return code == ErrorNotFound
@@ -711,9 +1033,9 @@ internal static partial class WindowsCredentialManager
         }
     }
 
-    internal static (bool Removed, string? Error) Delete(string bot)
+    internal static (bool Removed, string? Error) DeleteTarget(string target)
     {
-        if (CredDeleteW(Target(bot), CredentialTypeGeneric, 0))
+        if (CredDeleteW(target, CredentialTypeGeneric, 0))
         {
             return (true, null);
         }
@@ -724,10 +1046,10 @@ internal static partial class WindowsCredentialManager
             : (false, $"Windows Credential Manager delete failed with error {code}.");
     }
 
-    internal static (string? Error, bool Written) Write(string bot, string json)
+    internal static (string? Error, bool Written) WriteTarget(string target, string value)
     {
-        var bytes = Encoding.UTF8.GetBytes(json);
-        var target = Marshal.StringToCoTaskMemUni(Target(bot));
+        var bytes = Encoding.UTF8.GetBytes(value);
+        var targetPointer = Marshal.StringToCoTaskMemUni(target);
         var userName = Marshal.StringToCoTaskMemUni("grokbot");
         var blob = Marshal.AllocHGlobal(bytes.Length);
         try
@@ -737,7 +1059,7 @@ internal static partial class WindowsCredentialManager
             var credential = new Credential
             {
                 Type = CredentialTypeGeneric,
-                TargetName = target,
+                TargetName = targetPointer,
                 UserName = userName,
                 CredentialBlob = blob,
                 CredentialBlobSize = (uint)bytes.Length,
@@ -753,9 +1075,53 @@ internal static partial class WindowsCredentialManager
         }
         finally
         {
-            Marshal.FreeCoTaskMem(target);
+            Marshal.FreeCoTaskMem(targetPointer);
             Marshal.FreeCoTaskMem(userName);
             Marshal.FreeHGlobal(blob);
+        }
+    }
+
+    internal static (string? Json, string? Error) Read(string bot) => ReadTarget(Target(bot));
+
+    internal static (bool Removed, string? Error) Delete(string bot) => DeleteTarget(Target(bot));
+
+    internal static (string? Error, bool Written) Write(string bot, string json) => WriteTarget(Target(bot), json);
+
+    /// <summary>
+    /// Enumerates the stored bot names: every generic credential whose target
+    /// starts with "grokbot-webhook:". The default-name entry has no colon and
+    /// is never a bot. Returns names only.
+    /// </summary>
+    internal static (List<string> Bots, string? Error) ListBots()
+    {
+        if (!CredEnumerateW("grokbot-webhook:*", 0, out var count, out var pointer))
+        {
+            var code = Marshal.GetLastPInvokeError();
+            return code == ErrorNotFound
+                ? (new List<string>(), null)
+                : (new List<string>(), $"Windows Credential Manager enumeration failed with error {code}.");
+        }
+
+        try
+        {
+            var bots = new List<string>();
+            for (uint i = 0; i < count; i++)
+            {
+                var item = Marshal.ReadIntPtr(pointer, (int)(i * (uint)IntPtr.Size));
+                var credential = Marshal.PtrToStructure<Credential>(item);
+                var target = Marshal.PtrToStringUni(credential.TargetName) ?? string.Empty;
+                if (target.StartsWith(BotTargetPrefix, StringComparison.Ordinal) &&
+                    CredentialStore.NormalizeBot(target[BotTargetPrefix.Length..]) is { } name)
+                {
+                    bots.Add(name);
+                }
+            }
+
+            return (bots, null);
+        }
+        finally
+        {
+            CredFree(pointer);
         }
     }
 
@@ -788,19 +1154,25 @@ internal static partial class WindowsCredentialManager
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CredDeleteW(string target, uint type, uint flags);
 
+    [LibraryImport("advapi32.dll", EntryPoint = "CredEnumerateW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredEnumerateW(string filter, uint flags, out uint count, out IntPtr credentials);
+
     [LibraryImport("advapi32.dll")]
     private static partial void CredFree(IntPtr buffer);
 }
 
-/// <summary>set-key, show-config and clear-key for storing credentials.</summary>
+/// <summary>set-key, show-config and clear-key for storing credentials, plus
+/// set-default and clear-default for the configured default bot.</summary>
 internal static class NotifyBotCli
 {
-    internal static readonly HashSet<string> Subcommands = ["set-key", "show-config", "clear-key"];
+    internal static readonly HashSet<string> Subcommands =
+        ["set-key", "show-config", "clear-key", "set-default", "clear-default"];
 
     internal static async Task<int> RunAsync(string[] args)
     {
         var command = args[0];
-        var bot = CredentialStore.DefaultBot;
+        string? bot = null;
         for (var i = 1; i < args.Length; i++)
         {
             if (args[i] == "--bot")
@@ -813,6 +1185,12 @@ internal static class NotifyBotCli
 
                 bot = args[++i];
             }
+            else if (command == "set-default" && bot is null &&
+                     !args[i].StartsWith("--", StringComparison.Ordinal))
+            {
+                // set-default <name> is the short form of set-default --bot <name>.
+                bot = args[i];
+            }
             else
             {
                 Console.Error.WriteLine($"Unknown option: {args[i]}");
@@ -820,17 +1198,27 @@ internal static class NotifyBotCli
             }
         }
 
-        var botName = CredentialStore.NormalizeBot(bot);
-        if (botName is null)
-        {
-            Console.Error.WriteLine("Bot name may only use letters, digits, dot, dash, and underscore.");
-            return 2;
-        }
-
         switch (command)
         {
             case "set-key":
             {
+                var botName = bot is null ? PromptBotName() : Normalize(bot);
+                if (botName is null)
+                {
+                    return 2;
+                }
+
+                if (RejectReservedBotName(botName))
+                {
+                    return 2;
+                }
+
+                var configured = CredentialStore.ConfiguredBots(out var listError);
+                if (listError is not null)
+                {
+                    Console.Error.WriteLine($"warning: {listError}; the configured default will not be updated.");
+                }
+
                 var url = ReadHidden("Webhook URL: ");
                 var auth = ReadHidden("Authorization value (the key alone, \"Bearer <key>\", or the whole \"Authorization: ...\" line): ");
                 if (!CredentialStore.TryValidateWebhookUrl(url, out var urlError))
@@ -852,19 +1240,65 @@ internal static class NotifyBotCli
                 }
 
                 Console.WriteLine(message);
+
+                // The first bot on a machine becomes its default. Adding a
+                // second bot to a machine that had exactly one and no usable
+                // default pins the previous only bot, so bare calls keep going
+                // to it instead of becoming ambiguous.
+                if (listError is null)
+                {
+                    var previousDefault = CredentialStore.ReadConfiguredDefault();
+                    string? pin = null;
+                    if (configured.Count == 0)
+                    {
+                        pin = botName;
+                    }
+                    else if (configured.Count == 1 && previousDefault != configured[0])
+                    {
+                        pin = configured[0];
+                    }
+
+                    if (pin is not null)
+                    {
+                        if (CredentialStore.WriteConfiguredDefault(pin, out var defaultMessage))
+                        {
+                            Console.WriteLine(defaultMessage);
+                        }
+                        else
+                        {
+                            Console.Error.WriteLine(defaultMessage);
+                        }
+                    }
+                }
+
                 return 0;
             }
 
             case "show-config":
             {
-                var lookup = CredentialStore.Load(botName);
+                var selection = CredentialStore.Select(bot);
+                if (selection.Note is not null)
+                {
+                    Console.WriteLine($"note: {selection.Note}");
+                }
+
+                if (selection.Error is not null)
+                {
+                    Console.Error.WriteLine(selection.Error);
+                    return 1;
+                }
+
+                var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv, selection.MachineEnvOnStoreFailure);
                 if (lookup.Credentials is null)
                 {
                     Console.Error.WriteLine(lookup.Error);
                     return 1;
                 }
 
-                Console.WriteLine($"bot: {botName}");
+                Console.WriteLine(selection.Bot is null
+                    ? "bot: (none; machine-level environment variables)"
+                    : $"bot: {selection.Bot}");
+                Console.WriteLine($"selected by: {selection.Reason}");
                 Console.WriteLine($"found in: {lookup.Credentials.Source}");
                 Console.WriteLine("webhook URL and Authorization value: present (not shown)");
                 if (lookup.Credentials.LabelStripped)
@@ -880,7 +1314,82 @@ internal static class NotifyBotCli
 
             case "clear-key":
             {
-                if (!CredentialStore.Clear(botName, out var message))
+                var selection = CredentialStore.Select(bot);
+                if (selection.Error is not null)
+                {
+                    Console.Error.WriteLine(selection.Error);
+                    return 1;
+                }
+
+                if (selection.Bot is null)
+                {
+                    Console.Error.WriteLine(
+                        $"no stored bot to clear: credentials come from environment variables {CredentialStore.UrlVariableName} and {CredentialStore.AuthVariableName}.");
+                    return 1;
+                }
+
+                if (!CredentialStore.Clear(selection.Bot, out var message))
+                {
+                    Console.Error.WriteLine(message);
+                    return 1;
+                }
+
+                Console.WriteLine(message);
+                return 0;
+            }
+
+            case "set-default":
+            {
+                if (bot is null)
+                {
+                    Console.Error.WriteLine("set-default needs a bot name: set-default <name> or set-default --bot <name>.");
+                    return 2;
+                }
+
+                var botName = Normalize(bot);
+                if (botName is null)
+                {
+                    return 2;
+                }
+
+                if (RejectReservedBotName(botName))
+                {
+                    return 2;
+                }
+
+                var configured = CredentialStore.ConfiguredBots(out var listError);
+                if (listError is not null)
+                {
+                    Console.Error.WriteLine(listError);
+                    return 1;
+                }
+
+                if (!configured.Contains(botName))
+                {
+                    Console.Error.WriteLine(
+                        $"bot '{botName}' is not configured; run \"notify-bot set-key --bot {botName}\" first.");
+                    return 1;
+                }
+
+                if (!CredentialStore.WriteConfiguredDefault(botName, out var message))
+                {
+                    Console.Error.WriteLine(message);
+                    return 1;
+                }
+
+                Console.WriteLine(message);
+                return 0;
+            }
+
+            case "clear-default":
+            {
+                if (bot is not null)
+                {
+                    Console.Error.WriteLine("clear-default takes no bot name.");
+                    return 2;
+                }
+
+                if (!CredentialStore.ClearConfiguredDefault(out var message))
                 {
                     Console.Error.WriteLine(message);
                     return 1;
@@ -894,6 +1403,44 @@ internal static class NotifyBotCli
                 Console.Error.WriteLine($"Unknown command: {command}");
                 return 2;
         }
+    }
+
+    private static bool RejectReservedBotName(string botName)
+    {
+        if (!CredentialStore.IsReservedBotName(botName))
+        {
+            return false;
+        }
+
+        Console.Error.WriteLine(
+            $"bot name '{botName}' cannot be used: names starting with '.' and names ending in '.bak' are reserved.");
+        return true;
+    }
+
+    private static string? Normalize(string bot)
+    {
+        var name = CredentialStore.NormalizeBot(bot);
+        if (name is null)
+        {
+            Console.Error.WriteLine(CredentialStore.BotNameError);
+        }
+
+        return name;
+    }
+
+    private static string? PromptBotName()
+    {
+        // A redirected stdin is a test or script: there is no terminal to ask,
+        // so require an explicit name instead of assuming one.
+        if (Console.IsInputRedirected)
+        {
+            Console.Error.WriteLine("set-key with no --bot needs a bot name; pass --bot <name>.");
+            return null;
+        }
+
+        Console.Write("Bot name: ");
+        Console.Out.Flush();
+        return Normalize(Console.ReadLine() ?? string.Empty);
     }
 
     private static string ReadHidden(string label)
