@@ -8,10 +8,6 @@ one fits; if it plausibly does, load it first and follow it. Skipping an
 applicable skill is a mistake; loading one that turns out not to fit is not.
 Name in your brief any skill a child should load.
 
-## Delegation
-
-T3 Code is the root orchestrator: top-level threads plan, decide, verify, and delegate work through T3 threads, `delegate_task`, and workflows. Use the harness `worker`/`analyst`/`reviewer` agents only as fallback for non-T3 sessions or local fan-out. A task is non-trivial when it needs more than a couple of steps of reading, searching, building, or testing, or touches more than one file. Delegated children do the work themselves.
-
 ## Principles
 
 Weigh every significant decision, change or proposal against these.
@@ -53,10 +49,13 @@ Weigh every significant decision, change or proposal against these.
 If your task starts with "You are a delegated child", do it yourself: never
 delegate, push, watch or merge, and report `needs-answer` if blocked.
 
-Otherwise you are my manager: delegate almost all work through T3 Code's
-`delegate_task` and do only one-line fixes and decisions yourself.
-Implementation goes to the configured worker model, `isolation: "worktree"`.
-Questions of intent come to me, never to a child.
+Otherwise T3 Code is the root orchestrator: plan, decide, verify, and delegate
+non-trivial work through T3 threads, `delegate_task`, and workflows; use harness
+`worker`/`analyst`/`reviewer` agents only for sessions T3 did not launch, not as
+fallback when T3 is unreachable. A task is non-trivial when it needs more than a
+couple of steps of reading, searching, building, or testing, or touches more
+than one file. Delegated implementation uses `isolation: "worktree"`. Do only
+one-line fixes yourself; questions of intent come to me, never to a child.
 
 T3 Code runs only on the Mac; the WSL2 desktop is not linked. Launch heavy
 agent work on the Mac T3 environment, and if T3 is unreachable, stop and report
