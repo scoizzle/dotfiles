@@ -303,7 +303,7 @@ repository's `.gitignore` so the credential file cannot be committed.
 
 ## Register it
 
-These snippets carry no secrets and no environment values, because the client
+This snippet carries no secrets and no environment values, because the client
 configuration may live in this dotfiles repository. Credentials come from the
 platform store or the `0600` file, or from environment variables exported in
 the shell that starts the client. Each command is an absolute path, so it does
@@ -329,44 +329,9 @@ agent calls `t3_mcp_server_update`). The entry it takes:
 On Windows use
 `"command": "C:\\Users\\you\\AppData\\Local\\notify-bot\\notify-bot.exe"`.
 
-### OpenCode
-
-Merge this into `opencode.json`:
-
-```json
-{
-  "mcp": {
-    "notify-bot": {
-      "type": "local",
-      "command": ["/Users/you/.local/bin/notify-bot"],
-      "enabled": true
-    }
-  }
-}
-```
-
-The repository's own `opencode.json` uses the Unix path. On native Windows
-there is no `HOME`, so point the command at
-`C:\\Users\\you\\AppData\\Local\\notify-bot\\notify-bot.exe` in the local
-OpenCode config instead.
-
-### Claude Code
-
-macOS, Linux, and WSL2:
-
-```sh
-claude mcp add --scope user notify-bot -- /Users/you/.local/bin/notify-bot
-```
-
-Windows (PowerShell):
-
-```powershell
-claude mcp add --scope user notify-bot -- C:\Users\you\AppData\Local\notify-bot\notify-bot.exe
-```
-
-`--scope user` makes the server available in every project, not just the
-current one. Rerun `install.sh` or `install.ps1` and restart the client after
-updating the tool.
+T3 Code owns this registration for every harness, so no other client config
+needs it. Rerun `install.sh` or `install.ps1` and restart T3 Code after updating
+the tool.
 
 ## Try it by hand
 
