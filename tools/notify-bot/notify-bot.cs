@@ -134,7 +134,11 @@ public sealed class NotifyBotTools
 
                 using var response = await client.SendAsync(request, cancellationToken);
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                var detail = Truncate(Redact(body, credentials.HeaderAuth), 300);
+                // Redact the value as sent and the value as stored: a bare key
+                // may be echoed on its own at any length.
+                var detail = Truncate(
+                    Redact(Redact(body, credentials.HeaderAuth), credentials.Auth),
+                    300);
 
                 if ((int)response.StatusCode is >= 300 and < 400)
                 {
@@ -180,11 +184,15 @@ public sealed class NotifyBotTools
     private static string Redact(string body, string auth)
     {
         var result = body.Replace(auth, "[redacted]", StringComparison.OrdinalIgnoreCase);
-        var space = auth.IndexOf(' ');
-        if (space >= 0)
+
+        // Mask the key after the scheme however the scheme is separated (any
+        // whitespace, not only a space), at any length. Trim it first so
+        // "Bearer  KEY" still covers a lone "KEY" in the response.
+        var separator = CredentialStore.FirstWhitespace(auth);
+        if (separator >= 0)
         {
-            var token = auth[(space + 1)..];
-            if (token.Length >= 6)
+            var token = auth[(separator + 1)..].Trim();
+            if (token.Length > 0)
             {
                 result = result.Replace(token, "[redacted]", StringComparison.OrdinalIgnoreCase);
             }
@@ -269,12 +277,14 @@ internal static class CredentialStore
 
     /// <summary>
     /// Trims surrounding whitespace, rejects header injection, and decides how
-    /// the value is sent: a value with no scheme (no space) gets "Bearer " in
-    /// front, while a value that already carries a scheme is sent unchanged.
-    /// Everything that reads a credential goes through this one function, so
-    /// the decision is the same for environment variables, the 0600 file, and
-    /// Windows Credential Manager. The trimmed but otherwise untouched value is
-    /// what set-key stores.
+    /// the value is sent: a value with no scheme (no whitespace) gets "Bearer "
+    /// in front, while a value that already carries a scheme is sent unchanged.
+    /// Any whitespace separates the scheme, so a tab works too. A value that is
+    /// just the "Bearer" word has no key and is rejected. Everything that reads
+    /// a credential goes through this one function, so the decision is the same
+    /// for environment variables, the 0600 file, and Windows Credential
+    /// Manager. The trimmed but otherwise untouched value is what set-key
+    /// stores.
     /// </summary>
     internal static bool TryNormalizeAuth(
         string? raw,
@@ -299,14 +309,37 @@ internal static class CredentialStore
             return false;
         }
 
-        // A space means a scheme is already present, such as "Bearer <key>".
-        if (!stored.Contains(' '))
+        // "Bearer" alone (or with only trailing whitespace, already trimmed)
+        // would be sent as "Bearer Bearer". It is an error, not a key.
+        if (stored.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "the Authorization header value is only \"Bearer\" with no key; " +
+                "paste the key alone or the full \"Bearer <key>\" value.";
+            return false;
+        }
+
+        // Any whitespace means a scheme is already present, such as
+        // "Bearer <key>" or "Bearer\t<key>". A bare key has none.
+        if (FirstWhitespace(stored) < 0)
         {
             header = "Bearer " + stored;
             bearerPrefixAdded = true;
         }
 
         return true;
+    }
+
+    internal static int FirstWhitespace(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsWhiteSpace(value[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     internal static CredentialLookup Load(string bot)

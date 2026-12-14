@@ -108,11 +108,17 @@ The service is `grokbot-webhook` and the account is the bot name, so `<bot>` is
 
 The Authorization header value is never logged, printed, or put in a command
 line. Surrounding whitespace is trimmed and an embedded CR or LF is rejected.
-A value with no space is treated as a bare key and sent as `Bearer <value>`; a
-value that already contains a space, such as `Bearer <key>`, is sent unchanged.
-The same rule applies to every source: environment variables, the `0600` file,
-and Windows Credential Manager. If no source has credentials, the server still
-starts and the tool returns a clear error telling you to run `set-key`.
+A value with no whitespace is treated as a bare key and sent as
+`Bearer <value>`; a value that already contains whitespace, such as
+`Bearer <key>`, is sent unchanged. Any whitespace separates the scheme, so a
+tab works too, and extra spaces are left as entered. A value that is only the
+word `Bearer` (in any case, with or without trailing whitespace) has no key and
+is rejected when it is stored and when it is read. The same rules apply to
+every source: environment variables, the `0600` file, and Windows Credential
+Manager. If no source has credentials, the server still starts and the tool
+returns a clear error telling you to run `set-key`. An error response body is
+redacted: both the value as stored and the key after the scheme are masked,
+whatever their length.
 
 ## Tool
 

@@ -135,6 +135,16 @@ class Listener(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(f"denied {self.headers.get('Authorization')}".encode())
             return
+        if self.path == "/echo-key":
+            # Echo only the key, so a test fails unless the key itself, not just
+            # the whole header, is redacted.
+            auth = self.headers.get("Authorization") or ""
+            parts = auth.split(None, 1)
+            key = parts[1] if len(parts) == 2 else auth
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(f"key={key}".encode())
+            return
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok")
@@ -202,11 +212,13 @@ def main():
             # without showing that value.
             decisions = [
                 ("bare", "FAKE-STORED-BARE-123456",
-                 "Authorization: Bearer prefix will be added"),
+                 "Authorization: Bearer prefix will be added",
+                 "Bearer FAKE-STORED-BARE-123456"),
                 ("bearer", "Bearer FAKE-STORED-BEARER-123456",
-                 "Authorization: sent as stored"),
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-STORED-BEARER-123456"),
             ]
-            for suffix, value, expected in decisions:
+            for suffix, value, expected, sent in decisions:
                 decision_bot = f"{bot}-{suffix}"
                 try:
                     saved = cli(["set-key", "--bot", decision_bot],
@@ -216,9 +228,25 @@ def main():
                     assert config.returncode == 0, config.stderr
                     assert expected in config.stdout, config.stdout
                     assert value not in config.stdout, config.stdout
+                    # The header actually sent from the stored value: a bare key
+                    # gets the prefix, and a scheme value is unchanged.
+                    reply = tool_call(file_env, {"status": "done", "summary": "decision",
+                                                 "bot": decision_bot}, hostile)
+                    assert "HTTP 200" in reply, reply
+                    assert Listener.seen[-1]["authorization"] == sent, Listener.seen[-1]
                 finally:
                     cli(["clear-key", "--bot", decision_bot], None, file_env)
             print("show-config Bearer decision: passed")
+
+            # A value that is only "Bearer" (any case, or with trailing
+            # whitespace) has no key and must be rejected, not sent as
+            # "Bearer Bearer".
+            for bad_value in ("Bearer", "bearer", "BEARER\t"):
+                rejected = cli(["set-key", "--bot", f"{bot}-nokey"],
+                               f"{hook}\n{bad_value}\n", file_env)
+                assert rejected.returncode != 0, rejected.stdout
+                assert "no key" in rejected.stderr, rejected.stderr
+            print("set-key rejects a bare Bearer: passed")
 
             if unix_file:
                 path = config_home / "grokbot" / f"{bot}.json"
@@ -247,6 +275,13 @@ def main():
                 assert bad.returncode != 0 and "JSON" in bad.stderr, bad.stderr
                 assert "Traceback" not in bad.stderr, bad.stderr
                 print("non-string stored value rejected: passed")
+
+                # A stored value that is only "Bearer" is rejected on read too.
+                path.write_text(json.dumps({"url": hook, "auth": "Bearer"}))
+                os.chmod(path, 0o600)
+                nokey = cli(["show-config", "--bot", bot], None, file_env)
+                assert nokey.returncode != 0 and "no key" in nokey.stderr, nokey.stderr
+                print("stored 'Bearer' without a key rejected: passed")
         finally:
             cli(["clear-key", "--bot", bot], None, file_env)
             after = cli(["show-config", "--bot", bot], None, file_env)
@@ -281,12 +316,34 @@ def main():
         assert Listener.seen[-1]["authorization"] == schemed, Listener.seen[-1]
         print("schemed value sent unchanged:", unchanged)
 
-        bare_echo = "FAKE-BARE-ECHO-654321"
-        bare_redacted = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo",
-                                   "GROKBOT_WEBHOOK_AUTH": bare_echo},
-                                  {"status": "failed", "summary": "bare echo"}, hostile)
-        assert bare_echo not in bare_redacted, bare_redacted
-        print("bare key redacted from error body:", bare_redacted)
+        # The listener echoes only the key. A 5-character bare key must still be
+        # redacted, so this fails if the stored value is not masked at any
+        # length.
+        short_key = "FKE5K"
+        short_echo = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo-key",
+                                "GROKBOT_WEBHOOK_AUTH": short_key},
+                               {"status": "failed", "summary": "short bare echo"}, hostile)
+        assert short_key not in short_echo, short_echo
+        assert Listener.seen[-1]["authorization"] == f"Bearer {short_key}", Listener.seen[-1]
+        print("short bare key redacted from key-only body:", short_echo)
+
+        # Any whitespace separates the scheme: a tab is sent unchanged and its
+        # key is redacted from a key-only body.
+        tabbed = "Bearer\tFAKE-TABBED-KEY-123456"
+        tab_reply = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo-key",
+                               "GROKBOT_WEBHOOK_AUTH": tabbed},
+                              {"status": "failed", "summary": "tab separated"}, hostile)
+        assert Listener.seen[-1]["authorization"] == tabbed, Listener.seen[-1]
+        assert "FAKE-TABBED-KEY-123456" not in tab_reply, tab_reply
+        print("tab separator sent unchanged and key redacted:", tab_reply)
+
+        # Extra spaces do not stop the key alone from being redacted.
+        spaced = "Bearer  FAKE-SPACED-KEY-123456"
+        spaced_reply = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo-key",
+                                  "GROKBOT_WEBHOOK_AUTH": spaced},
+                                 {"status": "failed", "summary": "double space"}, hostile)
+        assert "FAKE-SPACED-KEY-123456" not in spaced_reply, spaced_reply
+        print("double-space key redacted:", spaced_reply)
 
         plain = tool_call({"GROKBOT_WEBHOOK_URL": "http://example.com/hook",
                            "GROKBOT_WEBHOOK_AUTH": "Bearer fake"},
