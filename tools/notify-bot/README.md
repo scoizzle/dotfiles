@@ -108,8 +108,11 @@ The service is `grokbot-webhook` and the account is the bot name, so `<bot>` is
 
 The Authorization header value is never logged, printed, or put in a command
 line. Surrounding whitespace is trimmed and an embedded CR or LF is rejected.
-If no source has credentials, the server still starts and the tool returns a
-clear error telling you to run `set-key`.
+A value with no space is treated as a bare key and sent as `Bearer <value>`; a
+value that already contains a space, such as `Bearer <key>`, is sent unchanged.
+The same rule applies to every source: environment variables, the `0600` file,
+and Windows Credential Manager. If no source has credentials, the server still
+starts and the tool returns a clear error telling you to run `set-key`.
 
 ## Tool
 
@@ -141,13 +144,16 @@ throws into the MCP host.
 Run these from a shell; the secret prompts do not echo:
 
 ```sh
-# Ask for the webhook URL and Authorization value, then store them.
+# Ask for the webhook URL and Authorization value, then store them. The
+# Authorization prompt accepts the key alone or the full "Bearer <key>" value;
+# a key alone is sent as "Bearer <key>" later.
 ~/.local/bin/notify-bot set-key
 
 # Same, for a named bot.
 ~/.local/bin/notify-bot set-key --bot ci-east
 
-# Show where the credentials were found, without printing them.
+# Show where the credentials were found and whether a Bearer prefix will be
+# added, without printing the values.
 ~/.local/bin/notify-bot show-config
 
 # Remove the stored credentials (environment variables are untouched).
@@ -173,9 +179,11 @@ Credential Manager generic credential through `advapi32.dll`.
 2. Open the Grok Bot routine's sidebar and copy the Webhook URL and the full
    Authorization header value.
 3. Run `set-key` on that machine and paste both values at the hidden prompts.
+   The Authorization prompt accepts the key alone or the full `Bearer <key>`
+   value.
 4. Run `show-config` and confirm it reports the expected source, for example
    the `0600` file path or `Windows Credential Manager`, without showing the
-   values.
+   values, plus whether a Bearer prefix will be added.
 
 If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
 repository's `.gitignore` so the credential file cannot be committed.

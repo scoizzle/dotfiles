@@ -198,6 +198,28 @@ def main():
             assert Listener.seen[-1]["authorization"] == auth, Listener.seen[-1]
             print("stored credential used:", reply)
 
+            # show-config must report the prefix decision from the stored value,
+            # without showing that value.
+            decisions = [
+                ("bare", "FAKE-STORED-BARE-123456",
+                 "Authorization: Bearer prefix will be added"),
+                ("bearer", "Bearer FAKE-STORED-BEARER-123456",
+                 "Authorization: sent as stored"),
+            ]
+            for suffix, value, expected in decisions:
+                decision_bot = f"{bot}-{suffix}"
+                try:
+                    saved = cli(["set-key", "--bot", decision_bot],
+                                f"{hook}\n{value}\n", file_env)
+                    assert saved.returncode == 0, saved.stderr
+                    config = cli(["show-config", "--bot", decision_bot], None, file_env)
+                    assert config.returncode == 0, config.stderr
+                    assert expected in config.stdout, config.stdout
+                    assert value not in config.stdout, config.stdout
+                finally:
+                    cli(["clear-key", "--bot", decision_bot], None, file_env)
+            print("show-config Bearer decision: passed")
+
             if unix_file:
                 path = config_home / "grokbot" / f"{bot}.json"
                 assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700, oct(
@@ -242,6 +264,29 @@ def main():
                          {"status": "failed", "summary": "echo"}, hostile)
         assert "SECRET-ECHO-123" not in echo, echo
         print("error body redacted:", echo)
+
+        bare_key = "FAKE-BARE-KEY-123456"
+        bare = tool_call({"GROKBOT_WEBHOOK_URL": hook,
+                          "GROKBOT_WEBHOOK_AUTH": bare_key},
+                         {"status": "done", "summary": "bare key"}, hostile)
+        assert "HTTP 200" in bare, bare
+        assert Listener.seen[-1]["authorization"] == f"Bearer {bare_key}", Listener.seen[-1]
+        print("bare key sent as Bearer:", bare)
+
+        schemed = "Bearer FAKE-SCHEMED-KEY-123456"
+        unchanged = tool_call({"GROKBOT_WEBHOOK_URL": hook,
+                               "GROKBOT_WEBHOOK_AUTH": schemed},
+                              {"status": "done", "summary": "schemed key"}, hostile)
+        assert "HTTP 200" in unchanged, unchanged
+        assert Listener.seen[-1]["authorization"] == schemed, Listener.seen[-1]
+        print("schemed value sent unchanged:", unchanged)
+
+        bare_echo = "FAKE-BARE-ECHO-654321"
+        bare_redacted = tool_call({"GROKBOT_WEBHOOK_URL": f"http://127.0.0.1:{port}/echo",
+                                   "GROKBOT_WEBHOOK_AUTH": bare_echo},
+                                  {"status": "failed", "summary": "bare echo"}, hostile)
+        assert bare_echo not in bare_redacted, bare_redacted
+        print("bare key redacted from error body:", bare_redacted)
 
         plain = tool_call({"GROKBOT_WEBHOOK_URL": "http://example.com/hook",
                            "GROKBOT_WEBHOOK_AUTH": "Bearer fake"},
