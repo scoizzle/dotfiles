@@ -9,7 +9,7 @@ My agent config for OpenCode, run through T3 Code.
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
 | `opencode.json` | Coordinator, worker, analyst, and reviewer models plus the Roslynk and notify-bot MCP servers through Code Mode. |
 | `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with `0600` file or Windows Credential Manager storage for the credentials. |
-| `claude-settings.json` | Coordinator model, Code Mode flag, and per-machine subagent concurrency caps for Claude Code. |
+| `claude-settings.json` | Coordinator and reviewer models, Code Mode flag, and per-machine subagent concurrency caps for Claude Code. |
 | `subagents/` | `worker`, `analyst`, and `reviewer` definitions for OpenCode and Claude Code; models are set in config. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, rules, settings and agents into `~/.claude`. |
