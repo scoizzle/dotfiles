@@ -128,13 +128,17 @@ public sealed class NotifyBotTools
                         "application/json"),
                 };
                 // Added without validation because the value is a whole header,
-                // for example "Bearer abc" or a bare token.
-                request.Headers.TryAddWithoutValidation("Authorization", credentials.Auth);
+                // for example "Bearer abc".
+                request.Headers.TryAddWithoutValidation("Authorization", credentials.HeaderAuth);
                 request.Headers.TryAddWithoutValidation("User-Agent", "notify-bot-mcp/1.0");
 
                 using var response = await client.SendAsync(request, cancellationToken);
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                var detail = Truncate(Redact(body, credentials.Auth), 300);
+                // Redact the value as sent and the value as stored: a bare key
+                // may be echoed on its own at any length.
+                var detail = Truncate(
+                    Redact(Redact(body, credentials.HeaderAuth), credentials.Auth),
+                    300);
 
                 if ((int)response.StatusCode is >= 300 and < 400)
                 {
@@ -180,11 +184,15 @@ public sealed class NotifyBotTools
     private static string Redact(string body, string auth)
     {
         var result = body.Replace(auth, "[redacted]", StringComparison.OrdinalIgnoreCase);
-        var space = auth.IndexOf(' ');
-        if (space >= 0)
+
+        // Mask the key after the scheme however the scheme is separated (any
+        // whitespace, not only a space), at any length. Trim it first so
+        // "Bearer  KEY" still covers a lone "KEY" in the response.
+        var separator = CredentialStore.FirstWhitespace(auth);
+        if (separator >= 0)
         {
-            var token = auth[(space + 1)..];
-            if (token.Length >= 6)
+            var token = auth[(separator + 1)..].Trim();
+            if (token.Length > 0)
             {
                 result = result.Replace(token, "[redacted]", StringComparison.OrdinalIgnoreCase);
             }
@@ -197,7 +205,10 @@ public sealed class NotifyBotTools
         value.Length <= max ? value.Trim() : value[..max].Trim() + "...";
 }
 
-internal sealed record BotCredentials(string Url, string Auth, string Source);
+// Auth is the trimmed value as stored; HeaderAuth is the value actually sent,
+// which may have a "Bearer " prefix added. BearerPrefixAdded records that
+// decision for show-config.
+internal sealed record BotCredentials(string Url, string Auth, string HeaderAuth, bool BearerPrefixAdded, string Source);
 
 internal sealed record CredentialLookup(BotCredentials? Credentials, string? Error);
 
@@ -264,24 +275,71 @@ internal static class CredentialStore
         return true;
     }
 
-    /// <summary>Trims surrounding whitespace and rejects header injection.</summary>
-    internal static bool TryCleanAuth(string? raw, out string auth, out string? error)
+    /// <summary>
+    /// Trims surrounding whitespace, rejects header injection, and decides how
+    /// the value is sent: a value with no scheme (no whitespace) gets "Bearer "
+    /// in front, while a value that already carries a scheme is sent unchanged.
+    /// Any whitespace separates the scheme, so a tab works too. A value that is
+    /// just the "Bearer" word has no key and is rejected. Everything that reads
+    /// a credential goes through this one function, so the decision is the same
+    /// for environment variables, the 0600 file, and Windows Credential
+    /// Manager. The trimmed but otherwise untouched value is what set-key
+    /// stores.
+    /// </summary>
+    internal static bool TryNormalizeAuth(
+        string? raw,
+        out string stored,
+        out string header,
+        out bool bearerPrefixAdded,
+        out string? error)
     {
-        auth = (raw ?? string.Empty).Trim();
+        stored = (raw ?? string.Empty).Trim();
+        header = stored;
+        bearerPrefixAdded = false;
         error = null;
-        if (auth.Length == 0)
+        if (stored.Length == 0)
         {
             error = "the Authorization header value is empty.";
             return false;
         }
 
-        if (auth.Contains('\r') || auth.Contains('\n'))
+        if (stored.Contains('\r') || stored.Contains('\n'))
         {
             error = "the Authorization header value must not contain CR or LF.";
             return false;
         }
 
+        // "Bearer" alone (or with only trailing whitespace, already trimmed)
+        // would be sent as "Bearer Bearer". It is an error, not a key.
+        if (stored.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "the Authorization header value is only \"Bearer\" with no key; " +
+                "paste the key alone or the full \"Bearer <key>\" value.";
+            return false;
+        }
+
+        // Any whitespace means a scheme is already present, such as
+        // "Bearer <key>" or "Bearer\t<key>". A bare key has none.
+        if (FirstWhitespace(stored) < 0)
+        {
+            header = "Bearer " + stored;
+            bearerPrefixAdded = true;
+        }
+
         return true;
+    }
+
+    internal static int FirstWhitespace(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsWhiteSpace(value[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     internal static CredentialLookup Load(string bot)
@@ -298,12 +356,14 @@ internal static class CredentialStore
                 return new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.");
             }
 
-            if (!TryCleanAuth(auth, out var envAuth, out var authError))
+            if (!TryNormalizeAuth(auth, out var cleanAuth, out var headerAuth, out var bearerAdded, out var authError))
             {
                 return new(null, $"{authVariable} is invalid: {authError}");
             }
 
-            return new(new BotCredentials(url.Trim(), envAuth, $"environment variables {urlVariable} and {authVariable}"), null);
+            return new(new BotCredentials(
+                url.Trim(), cleanAuth, headerAuth, bearerAdded,
+                $"environment variables {urlVariable} and {authVariable}"), null);
         }
 
         if (OperatingSystem.IsWindows())
@@ -392,12 +452,12 @@ internal static class CredentialStore
                     return new(null, $"stored credentials in {source} have an empty \"url\".");
                 }
 
-                if (!TryCleanAuth(authValue, out var cleanAuth, out var authError))
+                if (!TryNormalizeAuth(authValue, out var cleanAuth, out var headerAuth, out var bearerAdded, out var authError))
                 {
                     return new(null, $"stored credentials in {source} are invalid: {authError}");
                 }
 
-                return new(new BotCredentials(cleanUrl, cleanAuth, source), null);
+                return new(new BotCredentials(cleanUrl, cleanAuth, headerAuth, bearerAdded, source), null);
             }
         }
         catch (JsonException)
@@ -671,14 +731,14 @@ internal static class NotifyBotCli
             case "set-key":
             {
                 var url = ReadHidden("Webhook URL: ");
-                var auth = ReadHidden("Authorization header value: ");
+                var auth = ReadHidden("Authorization value (the key alone, or \"Bearer <key>\"): ");
                 if (!CredentialStore.TryValidateWebhookUrl(url, out var urlError))
                 {
                     Console.Error.WriteLine(urlError);
                     return 1;
                 }
 
-                if (!CredentialStore.TryCleanAuth(auth, out var cleanAuth, out var authError))
+                if (!CredentialStore.TryNormalizeAuth(auth, out var cleanAuth, out _, out _, out var authError))
                 {
                     Console.Error.WriteLine(authError);
                     return 1;
@@ -706,6 +766,9 @@ internal static class NotifyBotCli
                 Console.WriteLine($"bot: {botName}");
                 Console.WriteLine($"found in: {lookup.Credentials.Source}");
                 Console.WriteLine("webhook URL and Authorization value: present (not shown)");
+                Console.WriteLine(lookup.Credentials.BearerPrefixAdded
+                    ? "Authorization: Bearer prefix will be added"
+                    : "Authorization: sent as stored");
                 return 0;
             }
 
