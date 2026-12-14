@@ -205,10 +205,16 @@ public sealed class NotifyBotTools
         value.Length <= max ? value.Trim() : value[..max].Trim() + "...";
 }
 
-// Auth is the trimmed value as stored; HeaderAuth is the value actually sent,
-// which may have a "Bearer " prefix added. BearerPrefixAdded records that
-// decision for show-config.
-internal sealed record BotCredentials(string Url, string Auth, string HeaderAuth, bool BearerPrefixAdded, string Source);
+// Auth is the cleaned value as stored; HeaderAuth is the value actually sent,
+// which may have a "Bearer " prefix added. BearerPrefixAdded and LabelStripped
+// record the normalization decisions for show-config.
+internal sealed record BotCredentials(
+    string Url,
+    string Auth,
+    string HeaderAuth,
+    bool BearerPrefixAdded,
+    bool LabelStripped,
+    string Source);
 
 internal sealed record CredentialLookup(BotCredentials? Credentials, string? Error);
 
@@ -276,42 +282,63 @@ internal static class CredentialStore
     }
 
     /// <summary>
-    /// Trims surrounding whitespace, rejects header injection, and decides how
-    /// the value is sent: a value with no scheme (no whitespace) gets "Bearer "
-    /// in front, while a value that already carries a scheme is sent unchanged.
-    /// Any whitespace separates the scheme, so a tab works too. A value that is
-    /// just the "Bearer" word has no key and is rejected. Everything that reads
-    /// a credential goes through this one function, so the decision is the same
-    /// for environment variables, the 0600 file, and Windows Credential
-    /// Manager. The trimmed but otherwise untouched value is what set-key
-    /// stores.
+    /// Cleans a pasted Authorization value, rejects header injection, and
+    /// decides how the value is sent: a value with no scheme (no whitespace)
+    /// gets "Bearer " in front, while a value that already carries a scheme is
+    /// sent unchanged. Cleaning trims surrounding whitespace, removes
+    /// surrounding single or double quotes, and removes a leading
+    /// "Authorization:" label in any case. Any whitespace separates the scheme,
+    /// so a tab works too. A value that is just the "Bearer" word has no key
+    /// and is rejected, and a value that is empty after cleaning is an error.
+    /// Everything that reads a credential goes through this one function, so
+    /// the decision is the same for environment variables, the 0600 file, and
+    /// Windows Credential Manager. The cleaned value is what set-key stores.
     /// </summary>
     internal static bool TryNormalizeAuth(
         string? raw,
         out string stored,
         out string header,
         out bool bearerPrefixAdded,
+        out bool labelStripped,
         out string? error)
     {
-        stored = (raw ?? string.Empty).Trim();
-        header = stored;
+        var value = (raw ?? string.Empty).Trim();
+        stored = value;
+        header = value;
         bearerPrefixAdded = false;
+        labelStripped = false;
         error = null;
-        if (stored.Length == 0)
-        {
-            error = "the Authorization header value is empty.";
-            return false;
-        }
 
-        if (stored.Contains('\r') || stored.Contains('\n'))
+        // Reject before cleaning, so a newline hidden next to a label or quote
+        // cannot slip through.
+        if (value.Contains('\r') || value.Contains('\n'))
         {
             error = "the Authorization header value must not contain CR or LF.";
             return false;
         }
 
+        // Accept the whole pasted header line: quotes around it, the label,
+        // then quotes around the value.
+        value = Unquote(value);
+        if (TryStripAuthorizationLabel(value, out var afterLabel))
+        {
+            labelStripped = true;
+            value = afterLabel.Trim();
+        }
+
+        value = Unquote(value);
+        stored = value;
+        header = value;
+
+        if (value.Length == 0)
+        {
+            error = "the Authorization header value is empty.";
+            return false;
+        }
+
         // "Bearer" alone (or with only trailing whitespace, already trimmed)
         // would be sent as "Bearer Bearer". It is an error, not a key.
-        if (stored.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+        if (value.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
         {
             error = "the Authorization header value is only \"Bearer\" with no key; " +
                 "paste the key alone or the full \"Bearer <key>\" value.";
@@ -320,12 +347,45 @@ internal static class CredentialStore
 
         // Any whitespace means a scheme is already present, such as
         // "Bearer <key>" or "Bearer\t<key>". A bare key has none.
-        if (FirstWhitespace(stored) < 0)
+        if (FirstWhitespace(value) < 0)
         {
-            header = "Bearer " + stored;
+            header = "Bearer " + value;
             bearerPrefixAdded = true;
         }
 
+        return true;
+    }
+
+    // Removes one pair of matching single or double quotes around the whole
+    // value, then trims what was inside.
+    private static string Unquote(string value) =>
+        value.Length >= 2 && (value[0] is '"' or '\'') && value[^1] == value[0]
+            ? value[1..^1].Trim()
+            : value;
+
+    // Matches "Authorization" in any case, optional whitespace, then a colon.
+    private static bool TryStripAuthorizationLabel(string value, out string rest)
+    {
+        const string label = "Authorization";
+        rest = value;
+        if (value.Length < label.Length ||
+            !value.AsSpan(0, label.Length).Equals(label, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var i = label.Length;
+        while (i < value.Length && char.IsWhiteSpace(value[i]))
+        {
+            i++;
+        }
+
+        if (i >= value.Length || value[i] != ':')
+        {
+            return false;
+        }
+
+        rest = value[(i + 1)..];
         return true;
     }
 
@@ -356,13 +416,13 @@ internal static class CredentialStore
                 return new(null, $"{urlVariable} and {authVariable} must both be set, or both be unset so stored credentials can be used.");
             }
 
-            if (!TryNormalizeAuth(auth, out var cleanAuth, out var headerAuth, out var bearerAdded, out var authError))
+            if (!TryNormalizeAuth(auth, out var cleanAuth, out var headerAuth, out var bearerAdded, out var labelStripped, out var authError))
             {
                 return new(null, $"{authVariable} is invalid: {authError}");
             }
 
             return new(new BotCredentials(
-                url.Trim(), cleanAuth, headerAuth, bearerAdded,
+                url.Trim(), cleanAuth, headerAuth, bearerAdded, labelStripped,
                 $"environment variables {urlVariable} and {authVariable}"), null);
         }
 
@@ -452,12 +512,20 @@ internal static class CredentialStore
                     return new(null, $"stored credentials in {source} have an empty \"url\".");
                 }
 
-                if (!TryNormalizeAuth(authValue, out var cleanAuth, out var headerAuth, out var bearerAdded, out var authError))
+                if (!TryNormalizeAuth(authValue, out var cleanAuth, out var headerAuth, out var bearerAdded, out var labelStripped, out var authError))
                 {
                     return new(null, $"stored credentials in {source} are invalid: {authError}");
                 }
 
-                return new(new BotCredentials(cleanUrl, cleanAuth, headerAuth, bearerAdded, source), null);
+                // set-key stores the cleaned value, so a label it stripped is
+                // remembered as a marker. A value that still carries a label,
+                // such as a hand-written file or an environment variable, is
+                // detected above instead.
+                var labelWasStripped = labelStripped ||
+                    (root.TryGetProperty("labelStripped", out var marker) &&
+                     marker.ValueKind == JsonValueKind.True);
+
+                return new(new BotCredentials(cleanUrl, cleanAuth, headerAuth, bearerAdded, labelWasStripped, source), null);
             }
         }
         catch (JsonException)
@@ -468,9 +536,16 @@ internal static class CredentialStore
         return new(null, $"stored credentials in {source} must be JSON with non-empty \"url\" and \"auth\" strings.");
     }
 
-    internal static bool Save(string bot, string url, string auth, out string message)
+    internal static bool Save(string bot, string url, string auth, bool labelStripped, out string message)
     {
-        var json = new JsonObject { ["url"] = url, ["auth"] = auth }.ToJsonString();
+        var stored = new JsonObject { ["url"] = url, ["auth"] = auth };
+        if (labelStripped)
+        {
+            // Metadata only: the saved auth value is already cleaned.
+            stored["labelStripped"] = true;
+        }
+
+        var json = stored.ToJsonString();
 
         if (OperatingSystem.IsWindows())
         {
@@ -738,13 +813,13 @@ internal static class NotifyBotCli
                     return 1;
                 }
 
-                if (!CredentialStore.TryNormalizeAuth(auth, out var cleanAuth, out _, out _, out var authError))
+                if (!CredentialStore.TryNormalizeAuth(auth, out var cleanAuth, out _, out _, out var labelStripped, out var authError))
                 {
                     Console.Error.WriteLine(authError);
                     return 1;
                 }
 
-                if (!CredentialStore.Save(botName, url.Trim(), cleanAuth, out var message))
+                if (!CredentialStore.Save(botName, url.Trim(), cleanAuth, labelStripped, out var message))
                 {
                     Console.Error.WriteLine(message);
                     return 1;
@@ -766,6 +841,11 @@ internal static class NotifyBotCli
                 Console.WriteLine($"bot: {botName}");
                 Console.WriteLine($"found in: {lookup.Credentials.Source}");
                 Console.WriteLine("webhook URL and Authorization value: present (not shown)");
+                if (lookup.Credentials.LabelStripped)
+                {
+                    Console.WriteLine("Authorization: label stripped");
+                }
+
                 Console.WriteLine(lookup.Credentials.BearerPrefixAdded
                     ? "Authorization: Bearer prefix will be added"
                     : "Authorization: sent as stored");

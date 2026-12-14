@@ -125,6 +125,26 @@ class Listener(BaseHTTPRequestHandler):
         type(self).seen.append({"path": self.path,
                                 "authorization": self.headers.get("Authorization"),
                                 "body": body})
+        try:
+            summary = json.loads(body).get("summary") if body else None
+        except ValueError:
+            summary = None
+        # A stored credential can only hold one URL, so these markers select the
+        # echo form from the request body. The first echoes the header as sent,
+        # the second the key alone, and the third a pasted header line.
+        if summary in ("__echo-full", "__echo-key", "__echo-pasted"):
+            auth = self.headers.get("Authorization") or ""
+            parts = auth.split(None, 1)
+            key = parts[1] if len(parts) == 2 else auth
+            text = {
+                "__echo-full": f"denied {auth}",
+                "__echo-key": f"key={key}",
+                "__echo-pasted": f"Authorization: Bearer {key}",
+            }[summary]
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(text.encode())
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/hook")
@@ -238,6 +258,115 @@ def main():
                     cli(["clear-key", "--bot", decision_bot], None, file_env)
             print("show-config Bearer decision: passed")
 
+            # Every accepted pasted form: the header the listener receives,
+            # the show-config decision, and redaction of the key alone, the
+            # header as sent, and the pasted header line.
+            # set-key stores the cleaned value, so show-config after set-key
+            # shows the Bearer decision; a value that still carries a label (the
+            # 0600 file and environment tests below) is where show-config
+            # reports the strip.
+            forms = [
+                ("label-bare", "Authorization: FAKE-LABEL-BARE-123456",
+                 "Authorization: Bearer prefix will be added",
+                 "FAKE-LABEL-BARE-123456", "Bearer FAKE-LABEL-BARE-123456",
+                 "FAKE-LABEL-BARE-123456"),
+                ("label-bearer", "Authorization: Bearer FAKE-LABEL-BEARER-123456",
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-LABEL-BEARER-123456",
+                 "Bearer FAKE-LABEL-BEARER-123456", "FAKE-LABEL-BEARER-123456"),
+                ("label-tight", "authorization:FAKE-LABEL-TIGHT-123456",
+                 "Authorization: Bearer prefix will be added",
+                 "FAKE-LABEL-TIGHT-123456", "Bearer FAKE-LABEL-TIGHT-123456",
+                 "FAKE-LABEL-TIGHT-123456"),
+                ("label-spaced", "AUTHORIZATION : Bearer FAKE-LABEL-SPACE-123456",
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-LABEL-SPACE-123456",
+                 "Bearer FAKE-LABEL-SPACE-123456", "FAKE-LABEL-SPACE-123456"),
+                ("quoted-bare", '"FAKE-QUOTED-BARE-123456"',
+                 "Authorization: Bearer prefix will be added",
+                 "FAKE-QUOTED-BARE-123456", "Bearer FAKE-QUOTED-BARE-123456",
+                 "FAKE-QUOTED-BARE-123456"),
+                ("single-quoted-bearer", "'Bearer FAKE-SINGLE-BEARER-123456'",
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-SINGLE-BEARER-123456",
+                 "Bearer FAKE-SINGLE-BEARER-123456", "FAKE-SINGLE-BEARER-123456"),
+                ("label-quoted-bare", 'Authorization: "FAKE-LABEL-QUOTED-123456"',
+                 "Authorization: Bearer prefix will be added",
+                 "FAKE-LABEL-QUOTED-123456", "Bearer FAKE-LABEL-QUOTED-123456",
+                 "FAKE-LABEL-QUOTED-123456"),
+                ("label-quoted-bearer",
+                 'Authorization: "Bearer FAKE-LABEL-QUOTED-BEARER-123456"',
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-LABEL-QUOTED-BEARER-123456",
+                 "Bearer FAKE-LABEL-QUOTED-BEARER-123456",
+                 "FAKE-LABEL-QUOTED-BEARER-123456"),
+                ("quoted-label-bearer",
+                 '"Authorization: Bearer FAKE-QUOTED-LABEL-123456"',
+                 "Authorization: sent as stored",
+                 "Bearer FAKE-QUOTED-LABEL-123456",
+                 "Bearer FAKE-QUOTED-LABEL-123456", "FAKE-QUOTED-LABEL-123456"),
+            ]
+            for suffix, value, decision, stored, sent, key in forms:
+                form_bot = f"{bot}-{suffix}"
+                try:
+                    saved = cli(["set-key", "--bot", form_bot],
+                                f"{hook}\n{value}\n", file_env)
+                    assert saved.returncode == 0, saved.stderr
+                    config = cli(["show-config", "--bot", form_bot], None, file_env)
+                    assert config.returncode == 0, config.stderr
+                    assert decision in config.stdout, (suffix, config.stdout)
+                    if "authorization" in value.lower():
+                        assert "Authorization: label stripped" in config.stdout, (
+                            suffix, config.stdout)
+                    else:
+                        assert "Authorization: label stripped" not in config.stdout, (
+                            suffix, config.stdout)
+                    assert value not in config.stdout, config.stdout
+                    assert key not in config.stdout, config.stdout
+
+                    if unix_file:
+                        written = (config_home / "grokbot" / f"{form_bot}.json").read_text()
+                        assert json.loads(written)["auth"] == stored, (suffix, written)
+                        assert "Authorization" not in written, (suffix, written)
+
+                    reply = tool_call(file_env, {"status": "done", "summary": "form",
+                                                 "bot": form_bot}, hostile)
+                    assert "HTTP 200" in reply, (suffix, reply)
+                    assert Listener.seen[-1]["authorization"] == sent, (
+                        suffix, Listener.seen[-1])
+
+                    for marker in ("__echo-full", "__echo-key", "__echo-pasted"):
+                        echoed = tool_call(file_env, {"status": "failed",
+                                                      "summary": marker,
+                                                      "bot": form_bot}, hostile)
+                        assert key not in echoed, (suffix, marker, echoed)
+                finally:
+                    cli(["clear-key", "--bot", form_bot], None, file_env)
+            print("pasted-label normalization and redaction: passed")
+
+            # The same normalization applies to an environment variable that
+            # still carries the pasted label, both at send time and in
+            # show-config.
+            env_key = "FAKE-ENV-PASTED-123456"
+            env_auth = f"Authorization: Bearer {env_key}"
+            env = dict(file_env, GROKBOT_WEBHOOK_URL=hook,
+                       GROKBOT_WEBHOOK_AUTH=env_auth)
+            env_config = cli(["show-config"], None, env)
+            assert env_config.returncode == 0, env_config.stderr
+            assert "Authorization: label stripped" in env_config.stdout, env_config.stdout
+            assert env_key not in env_config.stdout, env_config.stdout
+            env_reply = tool_call(env, {"status": "done", "summary": "env pasted"},
+                                  hostile)
+            assert "HTTP 200" in env_reply, env_reply
+            assert Listener.seen[-1]["authorization"] == f"Bearer {env_key}", \
+                Listener.seen[-1]
+            for marker in ("__echo-full", "__echo-key", "__echo-pasted"):
+                env_echo = tool_call(dict(env, GROKBOT_WEBHOOK_URL=hook),
+                                     {"status": "failed", "summary": marker},
+                                     hostile)
+                assert env_key not in env_echo, (marker, env_echo)
+            print("environment pasted-label normalization: passed")
+
             # A value that is only "Bearer" (any case, or with trailing
             # whitespace) has no key and must be rejected, not sent as
             # "Bearer Bearer".
@@ -282,6 +411,28 @@ def main():
                 nokey = cli(["show-config", "--bot", bot], None, file_env)
                 assert nokey.returncode != 0 and "no key" in nokey.stderr, nokey.stderr
                 print("stored 'Bearer' without a key rejected: passed")
+
+                # A value already stored in the pasted-label form is normalized
+                # when it is read, with no re-entry: the header is correct and
+                # show-config reports the label without showing the value.
+                pasted_value = "Authorization: Bearer FAKE-PASTED-FILE-123456"
+                path.write_text(json.dumps({"url": hook, "auth": pasted_value}))
+                os.chmod(path, 0o600)
+                pasted_shown = cli(["show-config", "--bot", bot], None, file_env)
+                assert pasted_shown.returncode == 0, pasted_shown.stderr
+                assert "Authorization: label stripped" in pasted_shown.stdout, pasted_shown.stdout
+                assert "FAKE-PASTED-FILE-123456" not in pasted_shown.stdout, pasted_shown.stdout
+                pasted_reply = tool_call(file_env, {"status": "done",
+                                                    "summary": "pasted file",
+                                                    "bot": bot}, hostile)
+                assert "HTTP 200" in pasted_reply, pasted_reply
+                assert Listener.seen[-1]["authorization"] == \
+                    "Bearer FAKE-PASTED-FILE-123456", Listener.seen[-1]
+                pasted_echo = tool_call(file_env, {"status": "failed",
+                                                   "summary": "__echo-pasted",
+                                                   "bot": bot}, hostile)
+                assert "FAKE-PASTED-FILE-123456" not in pasted_echo, pasted_echo
+                print("stored pasted-label value used without re-entry: passed")
         finally:
             cli(["clear-key", "--bot", bot], None, file_env)
             after = cli(["show-config", "--bot", bot], None, file_env)
