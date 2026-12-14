@@ -344,6 +344,29 @@ def main():
                 assert "not configured" in unknown.stderr, unknown.stderr
                 print("configured default used and unknown rejected: passed")
 
+                if unix_file:
+                    # A corrupt configured default must fail closed, naming that
+                    # file, not silently fall through to another bot.
+                    config_dir = resolution_home / "grokbot"
+                    alpha_path = config_dir / f"{alpha}.json"
+                    saved_alpha = alpha_path.read_text()
+                    alpha_path.write_text("{not json")
+                    try:
+                        corrupt = cli(["show-config"], None, resolution_env)
+                        assert corrupt.returncode != 0, corrupt.stdout
+                        assert alpha in corrupt.stderr, corrupt.stderr
+                        corrupt_reply = tool_call(
+                            resolution_env,
+                            {"status": "done", "summary": "corrupt default"},
+                            hostile)
+                        assert "notify_bot failed:" in corrupt_reply, corrupt_reply
+                        assert alpha in corrupt_reply, corrupt_reply
+                        assert "bot: beta" not in corrupt.stdout, corrupt.stdout
+                    finally:
+                        alpha_path.write_text(saved_alpha)
+                        os.chmod(alpha_path, 0o600)
+                    print("corrupt configured default fails closed: passed")
+
                 # GROKBOT_BOT selects a non-default bot. The machine-level
                 # variables must not be used for it: its stored credential wins.
                 machine_token = "FAKE-MACHINE-TOKEN-123456"
@@ -419,6 +442,20 @@ def main():
                 assert redirect_failed.returncode != 0, redirect_failed.stdout
                 assert "--bot" in redirect_failed.stderr, redirect_failed.stderr
                 print("set-key without a bot and redirected stdin fails: passed")
+
+                # Names the bot listing ignores are rejected before any write.
+                for reserved in ("ci.bak", ".hidden"):
+                    rejected_name = cli(["set-key", "--bot", reserved],
+                                        f"{hook}\nFAKE-RESERVED-123456\n",
+                                        resolution_env)
+                    assert rejected_name.returncode != 0, rejected_name.stdout
+                    assert "reserved" in rejected_name.stderr, rejected_name.stderr
+                    default_rejected = cli(["set-default", reserved], None,
+                                           resolution_env)
+                    assert default_rejected.returncode != 0, default_rejected.stdout
+                    assert "reserved" in default_rejected.stderr, \
+                        default_rejected.stderr
+                print("reserved bot names rejected: passed")
             finally:
                 cleanup_resolution()
 
@@ -476,6 +513,20 @@ def main():
                     assert "selected by: environment variables" in shown.stdout, \
                         shown.stdout
                     assert "could not list" not in shown.stderr, shown.stderr
+
+                    # An explicit bot, and GROKBOT_BOT, fall back to the
+                    # machine-level vars after the unreadable store.
+                    shown = cli(["show-config", "--bot", gamma], None, blocked_env)
+                    assert shown.returncode == 0, shown.stderr
+                    assert "selected by: explicit --bot" in shown.stdout, shown.stdout
+                    assert "environment variables GROKBOT_WEBHOOK_URL" in shown.stdout, \
+                        shown.stdout
+                    shown = cli(["show-config"], None,
+                                dict(blocked_env, GROKBOT_BOT=gamma))
+                    assert shown.returncode == 0, shown.stderr
+                    assert "selected by: GROKBOT_BOT" in shown.stdout, shown.stdout
+                    assert "environment variables GROKBOT_WEBHOOK_URL" in shown.stdout, \
+                        shown.stdout
                 finally:
                     os.chmod(blocked, 0o700)
                 print("unreadable config dir does not break env-only selection: passed")

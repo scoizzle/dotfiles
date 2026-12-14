@@ -96,10 +96,13 @@ order:
    `GROKBOT_WEBHOOK_AUTH`, when no bot name selected one. This path needs no bot
    name. An empty `GROKBOT_BOT` counts as unset.
 
-"Configured" means a stored credential that looks valid: a `<bot>.json` file
-whose name is a bot name and whose JSON has non-empty `url` and `auth` strings,
-or on Windows a Credential Manager target `grokbot-webhook:<bot>`. Dotfiles,
-temporary files, and backup names such as `ci.bak.json` are ignored.
+"Configured" means a stored credential file with a bot name, or on Windows a
+Credential Manager target `grokbot-webhook:<bot>`. Dotfiles, temporary files,
+and backup names such as `ci.bak.json` are ignored. The file's contents are
+checked when that bot is selected, so a corrupt or unreadable file fails closed
+with its path instead of disappearing and letting another bot take over.
+`set-key` and `set-default` reject names that the listing ignores: names
+starting with `.` and names ending in `.bak`.
 
 If none of those selects a bot, the command fails closed and lists the
 configured bot names only, never URLs or keys, for example:
@@ -135,7 +138,9 @@ For the selected bot, the lookup order is:
    `grokbot-webhook:<bot>`, holding the same JSON.
 
 The suffixed and machine-level pairs are checked independently: for each pair,
-either both variables are set or neither is. A half-set pair is an error.
+either both variables are set or neither is. A half-set pair is an error. If the
+selected bot's stored credential is unreadable or invalid, the call fails with
+that file's error and never falls through to another bot.
 
 macOS and Linux share the file store on purpose: it never prompts, works
 headless over a terminal or automation, and behaves the same on both systems.

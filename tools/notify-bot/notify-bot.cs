@@ -86,7 +86,7 @@ public sealed class NotifyBotTools
             return $"notify_bot failed: {selection.Error}";
         }
 
-        var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv);
+        var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv, selection.MachineEnvOnStoreFailure);
         if (lookup.Credentials is null)
         {
             return $"notify_bot failed: {lookup.Error}";
@@ -255,6 +255,7 @@ internal static class CredentialStore
         string? Bot,
         string Reason,
         bool AllowMachineEnv,
+        bool MachineEnvOnStoreFailure,
         string? Error,
         string? Note);
 
@@ -290,13 +291,13 @@ internal static class CredentialStore
             foreach (var path in Directory.EnumerateFiles(ConfigDirectory, "*.json"))
             {
                 var file = Path.GetFileNameWithoutExtension(path);
-                // Ignore dotfiles, editor or backup copies, and anything whose
-                // name is not a bot name. Then require the shape set-key writes,
-                // so a stray ci.bak.json cannot look like a second bot.
+                // Filter by name only: dotfiles and temp files start with a
+                // dot, and backup copies end in .bak. The content is checked by
+                // Load for the selected bot, so a corrupt file fails closed
+                // instead of disappearing and letting another bot take over.
                 if (file.StartsWith('.') ||
                     file.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) ||
-                    NormalizeBot(file) is not { } name ||
-                    !LooksLikeStoredCredentials(path))
+                    NormalizeBot(file) is not { } name)
                 {
                     continue;
                 }
@@ -312,25 +313,8 @@ internal static class CredentialStore
         return bots.Distinct().Order().ToList();
     }
 
-    private static bool LooksLikeStoredCredentials(string path)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllText(path));
-            var root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object &&
-                root.TryGetProperty("url", out var url) &&
-                root.TryGetProperty("auth", out var auth) &&
-                url.ValueKind == JsonValueKind.String &&
-                auth.ValueKind == JsonValueKind.String &&
-                !string.IsNullOrWhiteSpace(url.GetString()) &&
-                !string.IsNullOrWhiteSpace(auth.GetString());
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return false;
-        }
-    }
+    internal static bool IsReservedBotName(string name) =>
+        name.StartsWith('.') || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase);
 
     internal static string? ReadConfiguredDefault()
     {
@@ -463,13 +447,16 @@ internal static class CredentialStore
             var name = NormalizeBot(explicitBot);
             if (name is null)
             {
-                return new(null, "none", false, BotNameError, note);
+                return new(null, "none", false, false, BotNameError, note);
             }
 
-            var allowMachineEnv = listError is null
-                ? name == machineDefault || noBotsKnown
-                : name == storedDefault;
-            return new(name, "explicit --bot", allowMachineEnv, null, note);
+            // With no usable list, try the store first; if it cannot provide
+            // credentials, the machine-level variables are the same fallback
+            // main had for env-only machines.
+            var allowMachineEnv = listError is null &&
+                (name == machineDefault || noBotsKnown);
+            return new(name, "explicit --bot", allowMachineEnv,
+                listError is not null, null, note);
         }
 
         // An empty or blank GROKBOT_BOT means unset, like the other variables.
@@ -479,14 +466,14 @@ internal static class CredentialStore
             var name = NormalizeBot(envBot);
             if (name is null)
             {
-                return new(null, "none", false,
+                return new(null, "none", false, false,
                     $"{EnvBotVariable} is invalid: {BotNameError}", note);
             }
 
-            var allowMachineEnv = listError is null
-                ? name == machineDefault || noBotsKnown
-                : name == storedDefault;
-            return new(name, EnvBotVariable, allowMachineEnv, null, note);
+            var allowMachineEnv = listError is null &&
+                (name == machineDefault || noBotsKnown);
+            return new(name, EnvBotVariable, allowMachineEnv,
+                listError is not null, null, note);
         }
 
         if (listError is not null)
@@ -496,27 +483,27 @@ internal static class CredentialStore
             {
                 return new(null,
                     $"environment variables {UrlVariableName} and {AuthVariableName} (no bot name)",
-                    true, null, null);
+                    true, false, null, null);
             }
 
-            return new(null, "none", false, listError, null);
+            return new(null, "none", false, false, listError, null);
         }
 
         if (configuredDefault is not null)
         {
-            return new(configuredDefault, "configured default", true, null, note);
+            return new(configuredDefault, "configured default", true, false, null, note);
         }
 
         if (single is not null)
         {
-            return new(single, "only configured bot", true, null, note);
+            return new(single, "only configured bot", true, false, null, note);
         }
 
         if (MachineEnvironmentPresent())
         {
             return new(null,
                 $"environment variables {UrlVariableName} and {AuthVariableName} (no bot name)",
-                true, null, note);
+                true, false, null, note);
         }
 
         var names = string.Join(", ", configured);
@@ -524,7 +511,7 @@ internal static class CredentialStore
             ? "no bot selected: no bots are configured. Run \"notify-bot set-key --bot <name>\" to add one."
             : $"no bot selected: {configured.Count} bots are configured ({names}). " +
               $"Pass bot / --bot <name>, set {EnvBotVariable}=<name>, or run \"notify-bot set-default <name>\".";
-        return new(null, "none", false, error, note);
+        return new(null, "none", false, false, error, note);
     }
 
     private static bool MachineEnvironmentPresent() =>
@@ -707,7 +694,10 @@ internal static class CredentialStore
         return true;
     }
 
-    internal static CredentialLookup Load(string? bot, bool allowMachineEnv)
+    internal static CredentialLookup Load(
+        string? bot,
+        bool allowMachineEnv,
+        bool machineEnvOnStoreFailure = false)
     {
         if (bot is null)
         {
@@ -735,12 +725,33 @@ internal static class CredentialStore
             }
         }
 
-        if (OperatingSystem.IsWindows())
+        var stored = OperatingSystem.IsWindows()
+            ? LoadFromCredentialManager(bot)
+            : LoadFromFile(bot);
+
+        if (stored.Credentials is not null)
         {
-            return LoadFromCredentialManager(bot);
+            return stored;
         }
 
-        return LoadFromFile(bot);
+        // The bot list could not be read, so this bot may be an env-only
+        // machine's name. Fall back after the store fails, and keep the store
+        // error when there is no machine-level credential.
+        if (machineEnvOnStoreFailure)
+        {
+            var machine = ReadEnvironment(UrlVariableName, AuthVariableName);
+            if (machine.Credentials is not null)
+            {
+                return machine;
+            }
+
+            if (machine.Error is not null)
+            {
+                return machine;
+            }
+        }
+
+        return stored;
     }
 
     private static CredentialLookup ReadEnvironment(string urlVariable, string authVariable)
@@ -1197,6 +1208,11 @@ internal static class NotifyBotCli
                     return 2;
                 }
 
+                if (RejectReservedBotName(botName))
+                {
+                    return 2;
+                }
+
                 var configured = CredentialStore.ConfiguredBots(out var listError);
                 if (listError is not null)
                 {
@@ -1272,7 +1288,7 @@ internal static class NotifyBotCli
                     return 1;
                 }
 
-                var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv);
+                var lookup = CredentialStore.Load(selection.Bot, selection.AllowMachineEnv, selection.MachineEnvOnStoreFailure);
                 if (lookup.Credentials is null)
                 {
                     Console.Error.WriteLine(lookup.Error);
@@ -1336,6 +1352,11 @@ internal static class NotifyBotCli
                     return 2;
                 }
 
+                if (RejectReservedBotName(botName))
+                {
+                    return 2;
+                }
+
                 var configured = CredentialStore.ConfiguredBots(out var listError);
                 if (listError is not null)
                 {
@@ -1382,6 +1403,18 @@ internal static class NotifyBotCli
                 Console.Error.WriteLine($"Unknown command: {command}");
                 return 2;
         }
+    }
+
+    private static bool RejectReservedBotName(string botName)
+    {
+        if (!CredentialStore.IsReservedBotName(botName))
+        {
+            return false;
+        }
+
+        Console.Error.WriteLine(
+            $"bot name '{botName}' cannot be used: names starting with '.' and names ending in '.bak' are reserved.");
+        return true;
     }
 
     private static string? Normalize(string bot)
