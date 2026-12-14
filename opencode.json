@@ -7,15 +7,9 @@
     "codemode_agents": true
   },
   "agents": {
-    "worker": {
-      "model": "opencode-go/deepseek-v4.1-flash#low"
-    },
-    "analyst": {
-      "model": "claude-agent/sonnet"
-    },
-    "reviewer": {
-      "model": "claude-agent/opus"
-    }
+    "worker": { "model": "opencode-go/deepseek-v4.1-flash#low" },
+    "analyst": { "model": "claude-agent/sonnet" },
+    "reviewer": { "model": "claude-agent/opus" }
   },
   "mcp": {
     "servers": {
