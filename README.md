@@ -1,13 +1,15 @@
 # dotfiles
 
-My agent config for OpenCode, run through T3 Code.
+Agent config for T3 Code's OpenCode and Claude Code providers.
+
+T3 Code is the root orchestrator: it owns threads, delegation, workflows, project model selection, and PR/notification features. This repo configures the OpenCode and Claude Code providers T3 runs, plus fallback in-harness agents.
 
 | Path | What |
 | --- | --- |
 | `AGENTS.md` | The instructions every agent loads. |
 | `LESSONS.md` | Rules that cost something to learn, with the evidence and what enforces them. |
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
-| `opencode.json` | Coordinator, worker, analyst, and reviewer models plus the Roslynk and notify-bot MCP servers through Code Mode. |
+| `opencode.json` | Default and role models for T3's OpenCode sessions, plus the Roslynk and notify-bot MCP servers through Code Mode. |
 | `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with `0600` file or Windows Credential Manager storage for the credentials. |
 | `claude-settings.json` | Reviewer model, Code Mode flag, and per-machine subagent concurrency caps for Claude Code; no session default is forced. |
 | `subagents/` | `worker`, `analyst`, and `reviewer` definitions for OpenCode and Claude Code; models are set in config. |

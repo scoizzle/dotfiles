@@ -5,7 +5,7 @@ with no enforcer is trust, not a guarantee.
 
 | Rule | Why (evidence) | Enforced by |
 | --- | --- | --- |
-| At most 3 Go children and 2 Claude threads at once | Fan-out burns the shared Go allowance (weekly limit is 50% of monthly) and slows the machine; #62 first capped at 4 | none yet |
+| Concurrency caps live in harness config | A local swarm must not exhaust RAM; Claude Code caps subagents and workflow agents, while OpenCode has no sibling cap and its workers cannot spawn subagents | Claude Code settings env caps; OpenCode worker/reviewer permissions deny subagent |
 | Heavy T3 work launches on the Mac | 2026-11-25: T3 Code runs only on the Mac and the WSL2 desktop is not linked, so a child pointed at WSL2 cannot launch and would improvise | none yet |
 | No adversarial multi-model review except auth, secrets, migrations and public contracts | Multi-model panels multiply cost; `AGENTS.md` already reserves fresh-context cross-family review for those areas | none yet |
 | No V4 Pro, Grok 4.7 or Kimi K3 on Go | Per-model monthly limits are small for these (e.g. about 98 requests per 5 hours on Kimi K3 vs 43,300 on DeepSeek V4.1 Flash, per Go docs estimates) | opencode.json pins Flash as default model |
@@ -14,4 +14,4 @@ with no enforcer is trust, not a guarantee.
 | A behavior change is proven by a command and its output; a new test only when nothing already covers it | 2026-11-29 Scot: mandatory red-then-green minted a kept test per slice and blew out the number of tests in Poly | trust; the cheap verifier still re-runs the brief's acceptance commands |
 | Invariants are guarded in the code; tests cover behavior | 2026-12-04 Scot: tests were being written to pin invariants, which only check the inputs they try and add to the test count | trust; reviewer flags a test that only pins an invariant |
 | .NET guards use built-in `ThrowIf*` helpers (toolkit `Guard` only where they fall short); broken internal state throws in every build | 2026-12-04 Scot: `Debug.Assert` vanishes in Release, so it cannot protect security, money or data-integrity invariants | per repo: CA1510–CA1513 at `warning` in `.editorconfig`; trust where a repo has not opted in |
-| Non-trivial work goes to a sub-agent | 2026-12-14 Scot: keep the main session as a coordinator with a small context window; no measurement yet | `opencode.json` and Claude config hold the coordinator, worker, analyst, and reviewer models; `subagents/{opencode,claude}/` defines narrow worker and reviewer agents; `install.sh` links them; trust for when an agent delegates |
+| Non-trivial work goes to a sub-agent | 2026-12-14 Scot: T3 is the root orchestrator; keep the main thread as a coordinator with a small context window | T3 system prompt and `delegate_task`/workflow tools; harness config pins fallback worker/analyst/reviewer roles; `install.sh` links them |

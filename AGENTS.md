@@ -10,7 +10,7 @@ Name in your brief any skill a child should load.
 
 ## Delegation
 
-Top-level sessions plan, decide, and verify; delegate non-trivial work to `worker` agents (bulk work to the worker model, judgment to the analyst), and use `reviewer` for review. A task is non-trivial when it needs more than a couple of steps of reading, searching, building, or testing, or touches more than one file. Delegated children do the work themselves.
+T3 Code is the root orchestrator: top-level threads plan, decide, verify, and delegate work through T3 threads, `delegate_task`, and workflows. Use the harness `worker`/`analyst`/`reviewer` agents only as fallback for non-T3 sessions or local fan-out. A task is non-trivial when it needs more than a couple of steps of reading, searching, building, or testing, or touches more than one file. Delegated children do the work themselves.
 
 ## Principles
 
