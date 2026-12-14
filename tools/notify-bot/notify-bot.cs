@@ -185,13 +185,12 @@ public sealed class NotifyBotTools
     {
         var result = body.Replace(auth, "[redacted]", StringComparison.OrdinalIgnoreCase);
 
-        // Mask the key after the scheme however the scheme is separated (any
-        // whitespace, not only a space), at any length. Trim it first so
-        // "Bearer  KEY" still covers a lone "KEY" in the response.
-        var separator = CredentialStore.FirstWhitespace(auth);
-        if (separator >= 0)
+        // Mask every whitespace-separated token too, with quotes, commas and
+        // colons trimmed, so a key echoed alone or wrapped in punctuation is
+        // still hidden. Short keys stay masked at any length.
+        foreach (var raw in auth.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
-            var token = auth[(separator + 1)..].Trim();
+            var token = raw.Trim('"', '\'', '`', ',', ':', ';');
             if (token.Length > 0)
             {
                 result = result.Replace(token, "[redacted]", StringComparison.OrdinalIgnoreCase);
@@ -281,15 +280,22 @@ internal static class CredentialStore
         return true;
     }
 
+    private const string ShapeError =
+        "the Authorization header value must be the key alone or \"<scheme> <key>\" " +
+        "with no quotes left and no ':' in the scheme.";
+
     /// <summary>
     /// Cleans a pasted Authorization value, rejects header injection, and
-    /// decides how the value is sent: a value with no scheme (no whitespace)
-    /// gets "Bearer " in front, while a value that already carries a scheme is
-    /// sent unchanged. Cleaning trims surrounding whitespace, removes
-    /// surrounding single or double quotes, and removes a leading
-    /// "Authorization:" label in any case. Any whitespace separates the scheme,
-    /// so a tab works too. A value that is just the "Bearer" word has no key
-    /// and is rejected, and a value that is empty after cleaning is an error.
+    /// decides how the value is sent. Cleaning trims surrounding whitespace,
+    /// removes one pair of surrounding single or double quotes, removes one
+    /// pair of quotes around the key after the scheme, and removes a leading
+    /// "Authorization:" label in any case. After that the value must be either
+    /// a bare key or exactly two whitespace-separated tokens: a scheme and a
+    /// key, with no quotes left and no ':' in the scheme. Anything else fails
+    /// closed, with an error that never includes the value. A bare key gets
+    /// "Bearer " in front; a scheme value is stored and sent with a single
+    /// space. A value that is just the "Bearer" word has no key and is
+    /// rejected, and a value that is empty after cleaning is an error.
     /// Everything that reads a credential goes through this one function, so
     /// the decision is the same for environment variables, the 0600 file, and
     /// Windows Credential Manager. The cleaned value is what set-key stores.
@@ -317,15 +323,14 @@ internal static class CredentialStore
             return false;
         }
 
-        // Accept the whole pasted header line: quotes around it, the label,
-        // then quotes around the value.
-        value = Unquote(value);
         if (TryStripAuthorizationLabel(value, out var afterLabel))
         {
             labelStripped = true;
             value = afterLabel.Trim();
         }
 
+        // One pair of quotes around the value after the label, or around the
+        // whole value when there is no label.
         value = Unquote(value);
         stored = value;
         header = value;
@@ -336,24 +341,50 @@ internal static class CredentialStore
             return false;
         }
 
-        // "Bearer" alone (or with only trailing whitespace, already trimmed)
-        // would be sent as "Bearer Bearer". It is an error, not a key.
-        if (value.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+        var tokens = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 1)
         {
-            error = "the Authorization header value is only \"Bearer\" with no key; " +
-                "paste the key alone or the full \"Bearer <key>\" value.";
-            return false;
-        }
+            var key = tokens[0];
+            if (HasQuote(key))
+            {
+                error = ShapeError;
+                return false;
+            }
 
-        // Any whitespace means a scheme is already present, such as
-        // "Bearer <key>" or "Bearer\t<key>". A bare key has none.
-        if (FirstWhitespace(value) < 0)
-        {
-            header = "Bearer " + value;
+            // "Bearer" alone would be sent as "Bearer Bearer". It is an error,
+            // not a key.
+            if (key.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "the Authorization header value is only \"Bearer\" with no key; " +
+                    "paste the key alone or the full \"Bearer <key>\" value.";
+                return false;
+            }
+
+            stored = key;
+            header = "Bearer " + key;
             bearerPrefixAdded = true;
+            return true;
         }
 
-        return true;
+        if (tokens.Length == 2)
+        {
+            var scheme = tokens[0];
+            var key = Unquote(tokens[1]);
+            if (!IsScheme(scheme) || key.Length == 0 || HasQuote(scheme) || HasQuote(key))
+            {
+                error = ShapeError;
+                return false;
+            }
+
+            stored = scheme + " " + key;
+            header = stored;
+            return true;
+        }
+
+        // Three or more tokens is a paste we do not understand: fail closed
+        // rather than send a header that might echo the key.
+        error = ShapeError;
+        return false;
     }
 
     // Removes one pair of matching single or double quotes around the whole
@@ -362,6 +393,14 @@ internal static class CredentialStore
         value.Length >= 2 && (value[0] is '"' or '\'') && value[^1] == value[0]
             ? value[1..^1].Trim()
             : value;
+
+    private static bool HasQuote(string value) =>
+        value.Contains('"') || value.Contains('\'') || value.Contains('`');
+
+    // An HTTP auth scheme is a simple token, never a leftover paste separator.
+    private static bool IsScheme(string value) =>
+        value.Length > 0 &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     // Matches "Authorization" in any case, optional whitespace, then a colon.
     private static bool TryStripAuthorizationLabel(string value, out string rest)
@@ -387,19 +426,6 @@ internal static class CredentialStore
 
         rest = value[(i + 1)..];
         return true;
-    }
-
-    internal static int FirstWhitespace(string value)
-    {
-        for (var i = 0; i < value.Length; i++)
-        {
-            if (char.IsWhiteSpace(value[i]))
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     internal static CredentialLookup Load(string bot)
@@ -806,7 +832,7 @@ internal static class NotifyBotCli
             case "set-key":
             {
                 var url = ReadHidden("Webhook URL: ");
-                var auth = ReadHidden("Authorization value (the key alone, or \"Bearer <key>\"): ");
+                var auth = ReadHidden("Authorization value (the key alone, \"Bearer <key>\", or the whole \"Authorization: ...\" line): ");
                 if (!CredentialStore.TryValidateWebhookUrl(url, out var urlError))
                 {
                     Console.Error.WriteLine(urlError);

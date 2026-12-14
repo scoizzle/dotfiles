@@ -113,41 +113,49 @@ sent, so an already-stored value or an environment variable also works. The
 exact rules, applied in order:
 
 1. Surrounding whitespace is trimmed, and an embedded CR or LF is rejected.
-2. One pair of surrounding single or double quotes is removed, and what was
-   inside is trimmed.
-3. A leading `Authorization:` label is removed in any case, with optional
+2. A leading `Authorization:` label is removed in any case, with optional
    whitespace before the colon (`Authorization:`, `authorization:`,
-   `AUTHORIZATION :`). Whitespace after the colon is trimmed. The value after
-   the label may be quoted, and one pair of those quotes is removed too.
-4. A value with no whitespace is treated as a bare key and sent as
-   `Bearer <value>`; a value that already contains whitespace, such as
-   `Bearer <key>`, is sent unchanged. Any whitespace separates the scheme, so a
-   tab works too, and extra spaces are left as entered.
-5. A value that is empty after cleaning, or only the word `Bearer` (in any
-   case), has no key and is an error. It is rejected when stored and when read.
+   `AUTHORIZATION :`). Whitespace after the colon is trimmed.
+3. One pair of surrounding single or double quotes is removed from the value
+   that remains, and what was inside is trimmed. If the value has a scheme,
+   one pair of quotes around the key is removed too (`Bearer "FAKE-KEY"`
+   becomes `Bearer FAKE-KEY`). Nested or unmatched quotes are left in place and
+   fail the next step.
+4. After cleaning, only two shapes are accepted: a bare key, or exactly one
+   scheme and one key separated by whitespace (`<scheme> <key>`). No quotes may
+   remain, and the scheme may use only letters, digits, `-`, `_`, and `.`, with
+   no `:`. The scheme and key are stored and sent with a single space; extra
+   whitespace and tabs are collapsed.
+5. A bare key is sent as `Bearer <key>`. A value that is empty after cleaning,
+   only the word `Bearer` (in any case), or any other shape is an error. That
+   includes three or more tokens, leftover quotes, a doubled label, and a
+   command fragment such as `-H "Authorization: ..."`. The error is the same
+   whether the value is stored or read, and it never includes the value.
 
-So all of these send `Bearer FAKE-KEY`:
+So all of these clean to `FAKE-KEY` or `Bearer FAKE-KEY`:
 
 ```text
 FAKE-KEY
+"FAKE-KEY"
 Bearer FAKE-KEY
+Bearer "FAKE-KEY"
 Authorization: FAKE-KEY
 Authorization: Bearer FAKE-KEY
 authorization:FAKE-KEY
 AUTHORIZATION : "Bearer FAKE-KEY"
-"FAKE-KEY"
 ```
 
-`set-key` stores the cleaned value, not the pasted label or quotes. `show-config`
-adds `Authorization: label stripped` when a label was removed, next to the
-Bearer-prefix line, and never shows the value.
+`set-key` stores the cleaned value, not the pasted label, quotes, or extra
+whitespace. `show-config` adds `Authorization: label stripped` when a label was
+removed, next to the Bearer-prefix line, and never shows the value.
 
 These rules apply to every source: environment variables, the `0600` file, and
 Windows Credential Manager. If no source has credentials, the server still
 starts and the tool returns a clear error telling you to run `set-key`. An error
-response body is redacted: the value as stored, the value as sent, and the key
-alone after the scheme are masked, whatever their length, so an echoed key or
-echoed pasted header still cannot leak.
+response body is redacted: the value as stored, the value as sent, and every
+whitespace-separated token with quotes, commas, colons, and semicolons trimmed
+are masked, at any length. So an echoed key or echoed pasted header still
+cannot leak.
 
 ## Tool
 
