@@ -8,6 +8,10 @@ one fits; if it plausibly does, load it first and follow it. Skipping an
 applicable skill is a mistake; loading one that turns out not to fit is not.
 Name in your brief any skill a child should load.
 
+## Delegation
+
+More than two steps of reading, searching, building, or testing — a build or test run, or work across more than one file — is delegated to a sub-agent (`worker` where configured, or T3 `delegate_task`); the main session plans, decides, and verifies. Delegated children do the work themselves.
+
 ## Principles
 
 Weigh every significant decision, change or proposal against these.

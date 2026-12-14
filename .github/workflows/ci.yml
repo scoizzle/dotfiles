@@ -107,6 +107,14 @@ jobs:
             n="$(basename "$d")"
             test "$(readlink "$home/.config/opencode/skills/$n")" = "$repo/skills/$n" || { echo "not linked: .config/opencode/skills/$n"; exit 1; }
           done
+          for d in subagents/opencode/*.md; do
+            n="$(basename "$d")"
+            test "$(readlink "$home/.config/opencode/agents/$n")" = "$repo/subagents/opencode/$n" || { echo "not linked: .config/opencode/agents/$n"; exit 1; }
+          done
+          for d in subagents/claude/*.md; do
+            n="$(basename "$d")"
+            test "$(readlink "$home/.claude/agents/$n")" = "$repo/subagents/claude/$n" || { echo "not linked: .claude/agents/$n"; exit 1; }
+          done
           test ! -L "$home/.claude/skills/run-tests"
           test "$(readlink "$home/.claude/skills/foreign")" = "$home/elsewhere/skill"
           test -d "$home/.claude/skills/someone-elses" && test ! -L "$home/.claude/skills/someone-elses"

@@ -10,9 +10,11 @@
 # memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
 # skills/<n>    -> ~/.config/opencode/skills/<n>
-# T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
-# stay linked there; skills belong to OpenCode, and links this repo put in
-# ~/.claude/skills before are removed on rerun.
+# subagents/opencode/<n>.md -> ~/.config/opencode/agents/<n>.md
+# subagents/claude/<n>.md   -> ~/.claude/agents/<n>.md (when ~/.claude exists)
+# T3's Claude reviews load ~/.claude, so the rules, the subagent model cap and
+# Claude's worker agent stay linked there; skills belong to OpenCode, and links
+# this repo put in ~/.claude/skills before are removed on rerun.
 # ~/.claude is used only when it exists (Claude Code is installed).
 # A real directory at a destination is never moved; install refuses (exit 4).
 set -eu
@@ -53,7 +55,19 @@ for d in "$repo"/skills/*/; do
   # a linked skills folder is replaced wholesale by realdir; skip its contents
   if [ ! -L "$oc/skills" ]; then refuse "$oc/skills/$n"; fi
 done
-if [ -d "$HOME/.claude" ]; then refuse "$HOME/.claude/CLAUDE.md"; refuse "$HOME/.claude/settings.json"; fi
+for f in "$repo"/subagents/opencode/*.md; do
+  [ -f "$f" ] || continue
+  n=$(basename -- "$f")
+  if [ ! -L "$oc/agents" ]; then refuse "$oc/agents/$n"; fi
+done
+if [ -d "$HOME/.claude" ]; then
+  refuse "$HOME/.claude/CLAUDE.md"; refuse "$HOME/.claude/settings.json"
+  for f in "$repo"/subagents/claude/*.md; do
+    [ -f "$f" ] || continue
+    n=$(basename -- "$f")
+    if [ ! -L "$HOME/.claude/agents" ]; then refuse "$HOME/.claude/agents/$n"; fi
+  done
+fi
 [ "$refused" -eq 0 ] || exit 4
 
 backup="$HOME/.config/dotfiles-backup-$(date +%Y%m%d-%H%M%S)"
@@ -112,15 +126,27 @@ skills_into() { # skills_into <skills folder>
   prune "$1"
 }
 
+agents_into() { # agents_into <repo relative dir> <destination folder>
+  realdir "$2"
+  for f in "$repo/$1"/*.md; do
+    [ -f "$f" ] || continue
+    n=$(basename -- "$f")
+    link "$1/$n" "$2/$n"
+  done
+  prune "$2"
+}
+
 realdir "$oc"
 link AGENTS.md "$oc/AGENTS.md"
 link opencode.json "$oc/opencode.json"
 link memory "$oc/memory"
 skills_into "$oc/skills"
+agents_into subagents/opencode "$oc/agents"
 
 if [ -d "$HOME/.claude" ]; then
   link AGENTS.md "$HOME/.claude/CLAUDE.md"
   link claude-settings.json "$HOME/.claude/settings.json"
+  agents_into subagents/claude "$HOME/.claude/agents"
   prune "$HOME/.claude/skills" all
 fi
 
