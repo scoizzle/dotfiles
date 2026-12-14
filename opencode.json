@@ -8,6 +8,11 @@
         "type": "local",
         "command": ["{env:HOME}/.dotnet/tools/roslynk", "stdio"],
         "codemode": false
+      },
+      "notify-bot": {
+        "type": "local",
+        "command": ["{env:HOME}/.local/bin/notify-bot"],
+        "codemode": false
       }
     }
   }
