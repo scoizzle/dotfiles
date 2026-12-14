@@ -7,10 +7,10 @@ My agent config for OpenCode, run through T3 Code.
 | `AGENTS.md` | The instructions every agent loads. |
 | `LESSONS.md` | Rules that cost something to learn, with the evidence and what enforces them. |
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
-| `opencode.json` | The Roslynk and notify-bot MCP servers for OpenCode, plus its default and small models. |
+| `opencode.json` | Coordinator, worker, analyst, and reviewer models plus the Roslynk and notify-bot MCP servers through Code Mode. |
 | `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with `0600` file or Windows Credential Manager storage for the credentials. |
-| `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
-| `subagents/` | The `worker` sub-agent definitions for OpenCode and Claude Code, pinned to each harness's cheap model. |
+| `claude-settings.json` | Coordinator model, Code Mode flag, and per-machine subagent concurrency caps for Claude Code. |
+| `subagents/` | `worker`, `analyst`, and `reviewer` definitions for OpenCode and Claude Code; models are set in config. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, rules, settings and agents into `~/.claude`. |
 

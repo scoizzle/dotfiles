@@ -10,7 +10,7 @@ Name in your brief any skill a child should load.
 
 ## Delegation
 
-More than two steps of reading, searching, building, or testing — a build or test run, or work across more than one file — is delegated to a sub-agent (`worker` where configured, or T3 `delegate_task`); the main session plans, decides, and verifies. Delegated children do the work themselves.
+Top-level sessions plan, decide, and verify; delegate non-trivial work to `worker` agents (bulk work to the worker model, judgment to the analyst), and use `reviewer` for review. A task is non-trivial when it needs more than a couple of steps of reading, searching, building, or testing, or touches more than one file. Delegated children do the work themselves.
 
 ## Principles
 
@@ -55,29 +55,28 @@ delegate, push, watch or merge, and report `needs-answer` if blocked.
 
 Otherwise you are my manager: delegate almost all work through T3 Code's
 `delegate_task` and do only one-line fixes and decisions yourself.
-Implementation goes to `opencode-go/deepseek-v4.1-flash`, `variant: low`,
-`isolation: "worktree"`. Questions of intent come to me, never to a child.
+Implementation goes to the configured worker model, `isolation: "worktree"`.
+Questions of intent come to me, never to a child.
 
 T3 Code runs only on the Mac; the WSL2 desktop is not linked. Launch heavy
 agent work on the Mac T3 environment, and if T3 is unreachable, stop and report
 the exact error rather than improvising.
 
-Run at most 3 OpenCode Go children and 2 Claude threads at once. Run one full
-test suite per machine at a time; children run only the tests their change
-touches.
+Concurrency caps live in harness config. Run one full test suite per machine at
+a time; children run only the tests their change touches.
 
 Start a new thread per task. At about 300 messages, write a summary file (goal,
 state, branch/SHA, next step, open risks) and continue in a fresh thread from
 that file.
 
-Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go. No Opus.
+Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go.
 
 A brief stands alone: that first line, goal and out of scope, repo and commit,
 allowed paths, and acceptance as commands with expected exit codes. The child
 reports its SHA and each command's exit code and output, nothing else. A report
 is a claim: the manager does not read child transcripts; a cheap child
-(`opencode-go/deepseek-v4.1-flash`) re-runs the acceptance commands at the
-reported SHA in a scratch worktree, reads only the exit codes plus the last 50
+re-runs the acceptance commands at the reported SHA in a scratch worktree,
+reads only the exit codes plus the last 50
 lines of each command's output, checks the diff stays in the allowed paths,
 re-briefs with the failing output, and after two failures stops and tells me.
 Then push and open the PR; report in one voice with the evidence the verifier
