@@ -73,8 +73,9 @@ prints this entry with the machine's real paths; rerun it after pulling, or
 environment has no `dotnet` on `PATH`; on Linux the root is
 `~/.local/share/dotnetup/dotnet`.
 
-`install.sh` never touches Claude's MCP config. Standalone Claude Code, used
-outside T3, still needs its own registration for any server it should see.
+`install.sh` never touches MCP config. Standalone `opencode` and `claude`,
+used outside T3, still need their own registration for any server they should
+see.
 
 Add something back only when you miss it, and say what happened that made you
 miss it. The previous setup is in git history and the `v2-full-2026-11-24` tag.

@@ -17,6 +17,11 @@
 # writing config.
 set -eu
 
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+# dotnetup runs the managed SDK from the current directory, so a project
+# global.json (such as tools/notify-bot's SDK 11 pin) must not select it.
+cd "$HOME"
+
 dotnetup="$HOME/.dotnetup/dotnetup"
 roslynk="$HOME/.dotnet/tools/roslynk"
 

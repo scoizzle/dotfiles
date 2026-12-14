@@ -329,9 +329,10 @@ agent calls `t3_mcp_server_update`). The entry it takes:
 On Windows use
 `"command": "C:\\Users\\you\\AppData\\Local\\notify-bot\\notify-bot.exe"`.
 
-T3 Code owns this registration for every harness, so no other client config
-needs it. Rerun `install.sh` or `install.ps1` and restart T3 Code after updating
-the tool.
+T3 Code owns this registration for every harness, so no other client config is
+needed inside T3. Standalone `opencode` and `claude`, used outside T3, need
+their own registration. Rerun `install.sh` or `install.ps1` and restart T3
+Code after updating the tool.
 
 ## Try it by hand
 
