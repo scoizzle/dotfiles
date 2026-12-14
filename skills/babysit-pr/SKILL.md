@@ -10,30 +10,22 @@ right.
 
 ## Waiting
 
-Never write your own watcher, polling loop, or `sleep` loop. Use
-`watch_pull_request`, one watcher per PR. Every watcher on a GitHub account
-shares one rate limit.
+Never write your own watcher, polling loop, or `sleep` loop. Use one watcher per
+PR. Every watcher on a GitHub account shares one rate limit.
 
-### `watch_pull_request`
+A wake is news, not a merge decision: check the merge gate yourself.
 
-Handle the existing checks and comments first. Then call
-`watch_pull_request` and end your turn. T3 Code wakes you with a message when
-a check fails, the required checks pass, someone comments or reviews, or the
-branch conflicts.
+Only the thread that owns the PR watches it. A delegated child (a reviewer, any
+subagent) never watches it; the parent owns the PR. Do not watch PRs you are not
+working on.
 
-- **Only the thread that owns the PR watches it.** If you are a delegated
-  child task (a reviewer, a Sol round, any `delegate_task` child), never call
-  `watch_pull_request`. The parent owns the PR. Do not watch PRs you are not
-  working on.
-- **A wake is news, not a merge decision.** Check the merge gate yourself.
-- **Unwatch when you hand off.** A watched thread stays in Working and out of
-  the user's inbox. When you stop (ready, blocked, or asking the user a question),
-  call `unwatch_pull_request` first. A merge or close ends the watch on its
-  own.
-- **"Stopped watching, could not read it"** usually means GitHub's rate limit
-  is used up. Run `gh api rate_limit --jq .resources.graphql` before you
-  watch again. If `remaining` is near 0, wait for `reset` with one background
-  command, then watch again. Never watch again in a tight loop.
+When you stop (ready, blocked, or asking the user a question), stop watching
+first.
+
+If the watcher reports it could not read the PR, GitHub's rate limit is usually
+used up. Run `gh api rate_limit --jq .resources.graphql` before you watch again.
+If `remaining` is near 0, wait for `reset` with one background command, then
+watch again. Never watch again in a tight loop.
 
 When a wake needs no action, end your turn without a message. Never post or
 say "still waiting".
@@ -73,9 +65,8 @@ narrows code.
 
 ## Base branch and merging
 
-Keep an eye on changes to `main` and rebase when needed. `watch_pull_request`
-reports conflicts only, so read `behindBy` with `pull_request_read` before you
-call the PR ready.
+Keep an eye on changes to `main` and rebase when needed. Check how far behind
+the base branch the PR is before you call it ready.
 If an overlapping PR makes this one obsolete, stop monitoring, report it to the
 user, and ask before closing the PR unless closure was explicitly authorized.
 
