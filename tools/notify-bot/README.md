@@ -84,9 +84,10 @@ selects another one. For each bot, the lookup order is:
    the override for CI and one-off runs.
 2. macOS, Linux, and WSL2: a file at
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` holding a JSON object
-   with `url` and `auth` fields. The directory is `0700` and the file must be
-   `0600`; a group- or world-accessible directory or file is refused with a
-   clear error instead of being used.
+   with `url` and `auth` fields, and a `labelStripped` marker when `set-key`
+   removed a pasted label. The directory is `0700` and the file must be `0600`;
+   a group- or world-accessible directory or file is refused with a clear error
+   instead of being used.
 3. Windows: a Windows Credential Manager generic credential with target
    `grokbot-webhook:<bot>`, holding the same JSON.
 
@@ -107,18 +108,54 @@ The service is `grokbot-webhook` and the account is the bot name, so `<bot>` is
 `jarvis` for the default bot.
 
 The Authorization header value is never logged, printed, or put in a command
-line. Surrounding whitespace is trimmed and an embedded CR or LF is rejected.
-A value with no whitespace is treated as a bare key and sent as
-`Bearer <value>`; a value that already contains whitespace, such as
-`Bearer <key>`, is sent unchanged. Any whitespace separates the scheme, so a
-tab works too, and extra spaces are left as entered. A value that is only the
-word `Bearer` (in any case, with or without trailing whitespace) has no key and
-is rejected when it is stored and when it is read. The same rules apply to
-every source: environment variables, the `0600` file, and Windows Credential
-Manager. If no source has credentials, the server still starts and the tool
-returns a clear error telling you to run `set-key`. An error response body is
-redacted: both the value as stored and the key after the scheme are masked,
-whatever their length.
+line. It is cleaned the same way at `set-key` time and every time it is read or
+sent, so an already-stored value or an environment variable also works. The
+exact rules, applied in order:
+
+1. Surrounding whitespace is trimmed, and an embedded CR or LF is rejected.
+2. A leading `Authorization:` label is removed in any case, with optional
+   whitespace before the colon (`Authorization:`, `authorization:`,
+   `AUTHORIZATION :`). Whitespace after the colon is trimmed.
+3. One pair of surrounding single or double quotes is removed from the value
+   that remains, and what was inside is trimmed. If the value has a scheme,
+   one pair of quotes around the key is removed too (`Bearer "FAKE-KEY"`
+   becomes `Bearer FAKE-KEY`). Nested or unmatched quotes are left in place and
+   fail the next step.
+4. After cleaning, only two shapes are accepted: a bare key, or exactly one
+   scheme and one key separated by whitespace (`<scheme> <key>`). No quotes may
+   remain, and the scheme may use only letters, digits, `-`, `_`, and `.`, with
+   no `:`. The scheme and key are stored and sent with a single space; extra
+   whitespace and tabs are collapsed.
+5. A bare key is sent as `Bearer <key>`. A value that is empty after cleaning,
+   only the word `Bearer` (in any case), or any other shape is an error. That
+   includes three or more tokens, leftover quotes, a doubled label, and a
+   command fragment such as `-H "Authorization: ..."`. The error is the same
+   whether the value is stored or read, and it never includes the value.
+
+So all of these clean to `FAKE-KEY` or `Bearer FAKE-KEY`:
+
+```text
+FAKE-KEY
+"FAKE-KEY"
+Bearer FAKE-KEY
+Bearer "FAKE-KEY"
+Authorization: FAKE-KEY
+Authorization: Bearer FAKE-KEY
+authorization:FAKE-KEY
+AUTHORIZATION : "Bearer FAKE-KEY"
+```
+
+`set-key` stores the cleaned value, not the pasted label, quotes, or extra
+whitespace. `show-config` adds `Authorization: label stripped` when a label was
+removed, next to the Bearer-prefix line, and never shows the value.
+
+These rules apply to every source: environment variables, the `0600` file, and
+Windows Credential Manager. If no source has credentials, the server still
+starts and the tool returns a clear error telling you to run `set-key`. An error
+response body is redacted: the value as stored, the value as sent, and every
+whitespace-separated token with quotes, commas, colons, and semicolons trimmed
+are masked, at any length. So an echoed key or echoed pasted header still
+cannot leak.
 
 ## Tool
 
@@ -151,15 +188,16 @@ Run these from a shell; the secret prompts do not echo:
 
 ```sh
 # Ask for the webhook URL and Authorization value, then store them. The
-# Authorization prompt accepts the key alone or the full "Bearer <key>" value;
-# a key alone is sent as "Bearer <key>" later.
+# Authorization prompt accepts the key alone, the full "Bearer <key>" value,
+# or the whole pasted "Authorization: ..." header line; a key alone is sent as
+# "Bearer <key>" later.
 ~/.local/bin/notify-bot set-key
 
 # Same, for a named bot.
 ~/.local/bin/notify-bot set-key --bot ci-east
 
-# Show where the credentials were found and whether a Bearer prefix will be
-# added, without printing the values.
+# Show where the credentials were found, whether a label was stripped, and
+# whether a Bearer prefix will be added, without printing the values.
 ~/.local/bin/notify-bot show-config
 
 # Remove the stored credentials (environment variables are untouched).
@@ -185,11 +223,12 @@ Credential Manager generic credential through `advapi32.dll`.
 2. Open the Grok Bot routine's sidebar and copy the Webhook URL and the full
    Authorization header value.
 3. Run `set-key` on that machine and paste both values at the hidden prompts.
-   The Authorization prompt accepts the key alone or the full `Bearer <key>`
-   value.
+   The Authorization prompt accepts the key alone, the full `Bearer <key>`
+   value, or the whole pasted `Authorization: <key>` header line.
 4. Run `show-config` and confirm it reports the expected source, for example
    the `0600` file path or `Windows Credential Manager`, without showing the
-   values, plus whether a Bearer prefix will be added.
+   values, whether a label was stripped, and whether a Bearer prefix will be
+   added.
 
 If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
 repository's `.gitignore` so the credential file cannot be committed.
