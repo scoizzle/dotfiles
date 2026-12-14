@@ -200,6 +200,146 @@ def main():
                 stop(proc)
         print("concurrent starts: 4 passed")
 
+        # Bot selection with no explicit name: configured default, only
+        # configured bot, GROKBOT_BOT, and the clear failure when several bots
+        # exist and nothing chooses one.
+        unix_file = os.name != "nt"
+        resolution_home = Path(temp) / "resolution-config"
+        resolution_home.mkdir()
+        resolution_env = {"XDG_CONFIG_HOME": str(resolution_home)} if unix_file else {}
+        alpha = f"alpha-{uuid.uuid4().hex[:8]}"
+        beta = f"beta-{uuid.uuid4().hex[:8]}"
+        alpha_auth = "FAKE-ALPHA-TOKEN-123456"
+        beta_auth = "FAKE-BETA-TOKEN-123456"
+
+        def cleanup_resolution():
+            for name in (alpha, beta):
+                cli(["clear-key", "--bot", name], None, resolution_env)
+            cli(["clear-default"], None, resolution_env)
+
+        cleanup_resolution()
+        try:
+            # The first set-key on an empty machine sets the configured default.
+            saved = cli(["set-key", "--bot", alpha], f"{hook}\n{alpha_auth}\n",
+                        resolution_env)
+            assert saved.returncode == 0, saved.stderr
+            shown = cli(["show-config"], None, resolution_env)
+            assert shown.returncode == 0, shown.stderr
+            assert alpha in shown.stdout, shown.stdout
+            assert "selected by: configured default" in shown.stdout, shown.stdout
+            assert alpha_auth not in shown.stdout and hook not in shown.stdout
+            reply = tool_call(resolution_env,
+                              {"status": "done", "summary": "configured default"},
+                              hostile)
+            assert "HTTP 200" in reply, reply
+            print("first set-key sets configured default: passed")
+
+            # With the default cleared, the only configured bot is selected.
+            cleared = cli(["clear-default"], None, resolution_env)
+            assert cleared.returncode == 0, cleared.stderr
+            shown = cli(["show-config"], None, resolution_env)
+            assert shown.returncode == 0, shown.stderr
+            assert alpha in shown.stdout, shown.stdout
+            assert "selected by: only configured bot" in shown.stdout, shown.stdout
+            reply = tool_call(resolution_env, {"status": "done", "summary": "only bot"},
+                              hostile)
+            assert "HTTP 200" in reply, reply
+            print("only configured bot selected: passed")
+
+            # A second bot with no default is ambiguous: fail closed, names only.
+            saved = cli(["set-key", "--bot", beta], f"{hook}\n{beta_auth}\n",
+                        resolution_env)
+            assert saved.returncode == 0, saved.stderr
+            ambiguous = cli(["show-config"], None, resolution_env)
+            assert ambiguous.returncode != 0, ambiguous.stdout
+            assert "no bot selected" in ambiguous.stderr, ambiguous.stderr
+            assert alpha in ambiguous.stderr and beta in ambiguous.stderr, ambiguous.stderr
+            assert "2 bots are configured" in ambiguous.stderr, ambiguous.stderr
+            assert "set-default" in ambiguous.stderr, ambiguous.stderr
+            assert alpha_auth not in ambiguous.stderr and beta_auth not in ambiguous.stderr
+            assert hook not in ambiguous.stderr
+            ambiguous_reply = tool_call(resolution_env,
+                                        {"status": "done", "summary": "ambiguous"},
+                                        hostile)
+            assert "notify_bot failed:" in ambiguous_reply, ambiguous_reply
+            assert alpha in ambiguous_reply and beta in ambiguous_reply, ambiguous_reply
+            assert alpha_auth not in ambiguous_reply and beta_auth not in ambiguous_reply
+            print("two bots with no default fail closed: passed")
+
+            # set-default chooses one.
+            chosen = cli(["set-default", alpha], None, resolution_env)
+            assert chosen.returncode == 0, chosen.stderr
+            shown = cli(["show-config"], None, resolution_env)
+            assert shown.returncode == 0, shown.stderr
+            assert alpha in shown.stdout, shown.stdout
+            assert "selected by: configured default" in shown.stdout, shown.stdout
+            print("configured default used: passed")
+
+            # GROKBOT_BOT overrides the configured default.
+            shown = cli(["show-config"], None, dict(resolution_env, GROKBOT_BOT=beta))
+            assert shown.returncode == 0, shown.stderr
+            assert beta in shown.stdout, shown.stdout
+            assert "selected by: GROKBOT_BOT" in shown.stdout, shown.stdout
+            print("GROKBOT_BOT overrides configured default: passed")
+
+            # An explicit --bot overrides GROKBOT_BOT.
+            shown = cli(["show-config", "--bot", alpha], None,
+                        dict(resolution_env, GROKBOT_BOT=beta))
+            assert shown.returncode == 0, shown.stderr
+            assert alpha in shown.stdout, shown.stdout
+            assert "selected by: explicit --bot" in shown.stdout, shown.stdout
+            print("explicit bot overrides GROKBOT_BOT: passed")
+
+            # An invalid GROKBOT_BOT fails closed and names the variable.
+            bad_env = cli(["show-config"], None,
+                          dict(resolution_env, GROKBOT_BOT="bad name!"))
+            assert bad_env.returncode != 0, bad_env.stdout
+            assert "GROKBOT_BOT" in bad_env.stderr, bad_env.stderr
+            print("invalid GROKBOT_BOT rejected: passed")
+
+            # A configured default for a removed bot is ignored with a note, and
+            # the remaining single bot is selected.
+            assert cli(["set-default", beta], None, resolution_env).returncode == 0
+            assert cli(["clear-key", "--bot", beta], None, resolution_env).returncode == 0
+            shown = cli(["show-config"], None, resolution_env)
+            assert shown.returncode == 0, shown.stderr
+            assert alpha in shown.stdout, shown.stdout
+            assert "selected by: only configured bot" in shown.stdout, shown.stdout
+            assert "not configured; ignored" in shown.stdout, shown.stdout
+            print("stale configured default ignored: passed")
+
+            # set-key with no bot and redirected stdin must not guess a name.
+            redirect_failed = cli(["set-key"], f"{hook}\nFAKE-NO-BOT-123456\n",
+                                  resolution_env)
+            assert redirect_failed.returncode != 0, redirect_failed.stdout
+            assert "--bot" in redirect_failed.stderr, redirect_failed.stderr
+            print("set-key without a bot and redirected stdin fails: passed")
+        finally:
+            cleanup_resolution()
+
+        # No bots and no environment credentials: a clear, actionable error.
+        empty_home = Path(temp) / "empty-config"
+        empty_home.mkdir()
+        empty_env = {"XDG_CONFIG_HOME": str(empty_home)} if unix_file else {}
+        cli(["clear-default"], None, empty_env)
+        none = cli(["show-config"], None, empty_env)
+        assert none.returncode != 0, none.stdout
+        assert "no bots are configured" in none.stderr, none.stderr
+        assert "set-key" in none.stderr, none.stderr
+        print("no bots configured error: passed")
+
+        # Environment credentials with no bot name still work, without leaking.
+        env_only = dict(empty_env, GROKBOT_WEBHOOK_URL=hook,
+                        GROKBOT_WEBHOOK_AUTH="FAKE-ENV-ONLY-123456")
+        shown = cli(["show-config"], None, env_only)
+        assert shown.returncode == 0, shown.stderr
+        assert "selected by: environment variables" in shown.stdout, shown.stdout
+        assert "no bot name" in shown.stdout, shown.stdout
+        assert "FAKE-ENV-ONLY-123456" not in shown.stdout and hook not in shown.stdout
+        reply = tool_call(env_only, {"status": "done", "summary": "env only"}, hostile)
+        assert "HTTP 200" in reply, reply
+        print("environment-only selection with no bot name: passed")
+
         bot = f"smoke-{uuid.uuid4().hex[:10]}"
         auth = "Bearer " + "Z" * 540
         config_home = Path(temp) / "config"

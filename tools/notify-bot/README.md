@@ -72,16 +72,53 @@ For development only, run `dotnet run --file notify-bot.cs` with
 `tools/notify-bot` as the working directory, so its `global.json` applies. Do
 not register that command with an MCP client.
 
+## Choosing the bot
+
+When a command or tool call does not name a bot, the bot is chosen in this
+order:
+
+1. An explicit bot: the MCP tool's `bot` parameter, or `--bot <name>`.
+2. `GROKBOT_BOT`, validated like any bot name. An invalid value fails with a
+   clear error instead of falling back.
+3. The configured default bot, stored non-secret. `set-default <name>` writes
+   it and `clear-default` removes it. On macOS, Linux, and WSL2 it is the file
+   `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/default`; the directory is `0700`
+   and the file `0600`. On Windows it is the Credential Manager generic
+   credential with target `grokbot-webhook-default`, holding only the name. The
+   first `set-key` on a machine with no stored bots sets it automatically. A
+   configured default that names a bot with no stored credentials is ignored,
+   and `show-config` says so.
+4. The only configured bot, when exactly one bot has stored credentials.
+5. The machine-level environment variables `GROKBOT_WEBHOOK_URL` and
+   `GROKBOT_WEBHOOK_AUTH`, regardless of `GROKBOT_BOT` but only when no explicit
+   bot was given. This path needs no bot name.
+
+"Configured" means a stored credential: a `<bot>.json` file in the grokbot
+config directory, or on Windows a Credential Manager target
+`grokbot-webhook:<bot>`.
+
+If none of those selects a bot, the command fails closed and lists the
+configured bot names only, never URLs or keys, for example:
+
+```text
+no bot selected: 2 bots are configured (alpha, beta). Pass bot / --bot <name>, set GROKBOT_BOT=<name>, or run "notify-bot set-default <name>".
+```
+
+With no bots configured and no environment credentials, the error says no bots
+are configured and tells you to run `notify-bot set-key --bot <name>`.
+
 ## Where the credentials come from
 
-The default bot name is `jarvis`; `--bot <name>` or the tool's `bot` parameter
-selects another one. For each bot, the lookup order is:
+For the selected bot, the lookup order is:
 
-1. Environment variables. The default bot uses `GROKBOT_WEBHOOK_URL` and
-   `GROKBOT_WEBHOOK_AUTH`; a named bot uses the uppercase suffix, with dashes
-   and dots turned into underscores (bot `ci-east` reads
-   `GROKBOT_WEBHOOK_URL_CI_EAST` and `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is
-   the override for CI and one-off runs.
+1. Environment variables. The machine-level variables `GROKBOT_WEBHOOK_URL` and
+   `GROKBOT_WEBHOOK_AUTH` apply when no bot was named at all, when `GROKBOT_BOT`
+   named the bot, and when the explicit bot is the machine's resolved default
+   (the configured default or the only configured bot). Any other named bot uses
+   the uppercase suffix, with dashes and dots turned into underscores (bot
+   `ci-east` reads `GROKBOT_WEBHOOK_URL_CI_EAST` and
+   `GROKBOT_WEBHOOK_AUTH_CI_EAST`). This is the override for CI and one-off
+   runs.
 2. macOS, Linux, and WSL2: a file at
    `${XDG_CONFIG_HOME:-$HOME/.config}/grokbot/<bot>.json` holding a JSON object
    with `url` and `auth` fields, and a `labelStripped` marker when `set-key`
@@ -104,8 +141,16 @@ If one is present on a machine, remove it by hand:
 security delete-generic-password -s grokbot-webhook -a <bot>
 ```
 
-The service is `grokbot-webhook` and the account is the bot name, so `<bot>` is
-`jarvis` for the default bot.
+The service is `grokbot-webhook` and the account is the bot name, so use the
+name you stored.
+
+## Migrating from a single default bot
+
+A machine that already stores exactly one bot needs nothing: rule 4 selects it
+when no bot is named. To choose among several bots, set `GROKBOT_BOT` for one
+run, or store a preference with `notify-bot set-default <name>`. `clear-default`
+removes the preference again.
+
 
 The Authorization header value is never logged, printed, or put in a command
 line. It is cleaned the same way at `set-key` time and every time it is read or
@@ -167,7 +212,7 @@ cannot leak.
 | `summary` | string | yes | One or two sentences on what happened or what is needed. |
 | `link` | string | no | URL (Uniform Resource Locator) with detail, such as the pull request. |
 | `source` | string | no | Source label, such as the repository or thread name. |
-| `bot` | string | no | Bot name; default `jarvis`. |
+| `bot` | string | no | Bot name. When omitted: `GROKBOT_BOT`, the configured default, the only configured bot, then machine-level environment variables. |
 
 The request body looks like:
 
@@ -187,20 +232,27 @@ throws into the MCP host.
 Run these from a shell; the secret prompts do not echo:
 
 ```sh
-# Ask for the webhook URL and Authorization value, then store them. The
-# Authorization prompt accepts the key alone, the full "Bearer <key>" value,
-# or the whole pasted "Authorization: ..." header line; a key alone is sent as
-# "Bearer <key>" later.
+# Ask for the webhook URL and Authorization value, then store them. With no
+# --bot, a terminal prompts for the bot name; redirected input must pass
+# --bot <name>. The Authorization prompt accepts the key alone, the full
+# "Bearer <key>" value, or the whole pasted "Authorization: ..." header line;
+# a key alone is sent as "Bearer <key>" later.
 ~/.local/bin/notify-bot set-key
 
 # Same, for a named bot.
 ~/.local/bin/notify-bot set-key --bot ci-east
 
-# Show where the credentials were found, whether a label was stripped, and
-# whether a Bearer prefix will be added, without printing the values.
+# Show where the credentials were found, which bot was selected and why,
+# whether a label was stripped, and whether a Bearer prefix will be added,
+# without printing the values.
 ~/.local/bin/notify-bot show-config
 
-# Remove the stored credentials (environment variables are untouched).
+# Choose the bot used when no bot is named, or remove that preference.
+~/.local/bin/notify-bot set-default ci-east
+~/.local/bin/notify-bot clear-default
+
+# Remove the stored credentials for the selected bot (environment variables
+# are untouched).
 ~/.local/bin/notify-bot clear-key
 ```
 
@@ -222,13 +274,15 @@ Credential Manager generic credential through `advapi32.dll`.
 1. Install the binary with `install.sh` or `install.ps1`.
 2. Open the Grok Bot routine's sidebar and copy the Webhook URL and the full
    Authorization header value.
-3. Run `set-key` on that machine and paste both values at the hidden prompts.
-   The Authorization prompt accepts the key alone, the full `Bearer <key>`
-   value, or the whole pasted `Authorization: <key>` header line.
-4. Run `show-config` and confirm it reports the expected source, for example
-   the `0600` file path or `Windows Credential Manager`, without showing the
-   values, whether a label was stripped, and whether a Bearer prefix will be
-   added.
+3. Run `set-key --bot <name>` on that machine and paste both values at the
+   hidden prompts. On a terminal, `set-key` without `--bot` asks for the name
+   instead. The Authorization prompt accepts the key alone, the full
+   `Bearer <key>` value, or the whole pasted `Authorization: <key>` header line.
+   The first bot stored on a machine also becomes its configured default.
+4. Run `show-config` and confirm it reports the selected bot, why it was
+   selected, the expected source, for example the `0600` file path or
+   `Windows Credential Manager`, without showing the values, whether a label
+   was stripped, and whether a Bearer prefix will be added.
 
 If you point `XDG_CONFIG_HOME` inside a git checkout, add `grokbot/` to that
 repository's `.gitignore` so the credential file cannot be committed.
