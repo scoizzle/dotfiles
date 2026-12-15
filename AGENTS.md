@@ -54,14 +54,3 @@ Models: the coordinator and reviewers are Opus; workers use the default
 OpenCode model. Never Opus as a worker; no V4 Pro, Grok 4.7 or Kimi K3 on Go.
 
 `LESSONS.md` lists the rules something mechanical enforces, and its enforcer.
-
-## C# / .NET
-
-Use the Roslynk MCP tools for semantic questions and edits. Workers load
-`run-tests` before running .NET tests.
-
-Guard arguments with the built-in `ThrowIf*` helpers; add
-`CommunityToolkit.Diagnostics` only where they fall short. Broken internal state
-throws `InvalidOperationException` or `UnreachableException`, never a
-debug-only assert. A repo enforces this by setting CA1510–CA1513 to `warning`
-in its `.editorconfig`.

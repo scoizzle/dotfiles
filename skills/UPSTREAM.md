@@ -2,7 +2,8 @@
 
 Copied from upstream and pinned in `UPSTREAM.sha256`; CI runs
 `shasum -a 256 -c UPSTREAM.sha256` here. Do not edit them; put a difference in
-`AGENTS.md`.
+`AGENTS.md`. `dotnet` is this repo's own skill, not vendored, so it is not
+pinned.
 
 | Skills | From | License |
 | --- | --- | --- |

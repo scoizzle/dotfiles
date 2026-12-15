@@ -10,9 +10,9 @@
 # memory/       -> ~/.config/opencode/memory
 # claude-settings.json -> ~/.claude/settings.json
 # skills/<n>    -> ~/.config/opencode/skills/<n>
-# T3's Claude reviews load ~/.claude, so the rules and the subagent model cap
-# stay linked there; skills belong to OpenCode, and links this repo put in
-# ~/.claude/skills before are removed on rerun.
+# T3's Claude reviews load ~/.claude, so the rules, the subagent model cap and
+# the dotnet skill stay linked there; other links this repo put in
+# ~/.claude/skills are removed on rerun.
 # ~/.claude is used only when it exists (Claude Code is installed).
 # A real directory at a destination is never moved; install refuses (exit 4).
 set -eu
@@ -91,11 +91,12 @@ link() { # link <repo path> <destination>
 }
 
 prune() { # remove links in folder $1 that point into this repo at something gone,
-          # or every such link when $2 is all
+          # or every such link when $2 is all; $3 names one link to keep
   [ -d "$1" ] || return 0
   for l in "$1"/*; do
     [ -L "$l" ] || continue
     case "$(readlink "$l")" in "$repo"/*) ;; *) continue ;; esac
+    [ -z "${3:-}" ] || [ "$(basename -- "$l")" != "$3" ] || continue
     [ "${2:-}" = all ] || [ ! -e "$l" ] || continue
     drift=1
     if [ "$check" -eq 1 ]; then echo "would remove the link $l"; else rm -- "$l"; echo "removed $l"; fi
@@ -121,7 +122,9 @@ skills_into "$oc/skills"
 if [ -d "$HOME/.claude" ]; then
   link AGENTS.md "$HOME/.claude/CLAUDE.md"
   link claude-settings.json "$HOME/.claude/settings.json"
-  prune "$HOME/.claude/skills" all
+  realdir "$HOME/.claude/skills"
+  link skills/dotnet "$HOME/.claude/skills/dotnet"
+  prune "$HOME/.claude/skills" all dotnet
 fi
 
 if [ "$check" -eq 1 ] && [ "$drift" -eq 1 ]; then
