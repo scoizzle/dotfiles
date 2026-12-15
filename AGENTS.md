@@ -26,6 +26,8 @@ Weigh every significant decision, change or proposal against these.
 ## Changes
 
 - Work on a branch, never the default. Stage only the paths you touched.
+- Ask before adding any tool or package dependency, even outside this repo.
+- Change only what was asked; leave neighboring code, layout and docs alone.
 - When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
 - Prove the change with a command and its output. Guard invariants in the code; test behavior (observable outcomes at a boundary). Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
 - Finished means committed, pushed and opened as a PR (`file-pr`); comments
@@ -41,6 +43,7 @@ Weigh every significant decision, change or proposal against these.
 - Review-only threads may skip the watch but must resolve, or clearly leave
   open, every conversation they start.
 - Merging and closing a PR are my click. Ask before anything with no undo.
+- In a merge train, wait for main's CI to pass on each merge commit before merging the next PR.
 - Auth, secrets, migrations and public contracts get a fresh-context review
   from another model family before merge; with none available, stop and ask.
 

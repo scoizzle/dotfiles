@@ -1,0 +1,5 @@
+# Global git excludes, linked to ~/.config/git/ignore by install.sh.
+# Build output and Finder metadata never belong in any repo.
+bin/
+obj/
+.DS_Store

@@ -10,6 +10,7 @@ My agent config for OpenCode, run through T3 Code.
 | `opencode.json` | The Roslynk and notify-bot MCP servers for OpenCode, plus its default and small models. |
 | `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with `0600` file or Windows Credential Manager storage for the credentials. |
 | `claude-settings.json` | Only the subagent model cap for T3's Claude reviews; T3 sets their model and effort per run. |
+| `gitignore` | Global git excludes (`bin/`, `obj/`, `.DS_Store`), linked to `~/.config/git/ignore`. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, the rules and settings into `~/.claude`. |
 
@@ -40,6 +41,13 @@ replaced by the link). A real directory is the one exception: it is refused,
 never moved, and install exits 4 (also under `FORCE=1` or `--check`). Only the
 canonical checkout (`$DOTFILES_DIR`, default `~/dotfiles`) may install;
 `FORCE=1` overrides that on purpose.
+
+`install.sh` also links `gitignore` to `${XDG_CONFIG_HOME:-~/.config}/git/ignore`,
+the excludes file git reads while `core.excludesFile` is unset, so `bin/`, `obj/`
+and `.DS_Store` stay out of every repo. A `~/.config/git` that is a symlink
+(stow, chezmoi) is left alone and reported instead of moved. A repo that tracks
+files under `bin/` or `obj/` (e.g. `docker-images`) opts out with `!bin/` in its
+own `.gitignore`.
 
 `install.sh` also removes the skill links an older version put in
 `~/.claude/skills`; skills are linked for OpenCode only now. Claude Code does
