@@ -4,4 +4,4 @@ One row per rule in `AGENTS.md` that something mechanical enforces: why it exist
 
 | Rule | Why (evidence) | Enforced by |
 | --- | --- | --- |
-| Opus coordinates; workers run DeepSeek Flash; Opus never works and no V4 Pro, Grok 4.7 or Kimi K3 | 2026-12-15 owner decision: an Opus coordinator splits work for cheap parallel Go workers; Go limits are small for the excluded models | claude-settings.json pins the Claude model to Opus and forces Claude's subagent model to Haiku; opencode.json pins DeepSeek Flash as the OpenCode default |
+| The coordinator and reviewers run the strongest model; workers run the cheap default; a brief never overrides it | 2026-12-15 owner decision: a strong coordinator splits work for cheap parallel workers. Model names change with each release, so they live in config, not in `AGENTS.md` | `claude-settings.json` sets the coordinator model and forces Claude's subagent model; `opencode.json` sets the worker default |

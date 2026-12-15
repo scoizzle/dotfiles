@@ -40,8 +40,8 @@ briefs, and run them in parallel as worker children, each in its own worktree.
 Do only one-line fixes and decisions yourself. Questions of intent come to me,
 never to a child.
 
-At most 6 worker children and 2 Claude threads at once. Run one full test suite
-per machine at a time; children run only the tests their change touches.
+At most 6 worker children and 2 coordinator threads at once. Run one full test
+suite per machine at a time; children run only the tests their change touches.
 
 A brief stands alone: that first line, the goal and what is out of scope, repo
 and commit, allowed paths, any skill to load, and acceptance as commands with
@@ -50,7 +50,8 @@ output. Before pushing, re-run the acceptance commands at that SHA yourself and
 check the diff stays inside the allowed paths. Re-brief with the failing output;
 after two failures, stop and tell me.
 
-Models: the coordinator and reviewers are Opus; workers use the default
-OpenCode model. Never Opus as a worker; no V4 Pro, Grok 4.7 or Kimi K3 on Go.
+Roles, not models: the coordinator and reviewers run the strongest model
+configured; workers run the cheap default. Which model fills each role is set in
+config, not here; a brief never overrides a worker's model.
 
 `LESSONS.md` lists the rules something mechanical enforces, and its enforcer.
