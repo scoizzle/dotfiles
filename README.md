@@ -11,7 +11,7 @@ T3 Code is the root orchestrator: it owns threads, delegation, workflows, projec
 | `memory/pending.md` | Corrections waiting to become rules: append-only, one line per correction. |
 | `opencode.json` | Default and role models for T3's OpenCode sessions, plus the Roslynk and notify-bot MCP servers through Code Mode. |
 | `tools/notify-bot/` | MCP server that reports agent progress to a Grok Bot webhook, with `0600` file or Windows Credential Manager storage for the credentials. |
-| `claude-settings.json` | Reviewer model, Code Mode flag, and per-machine subagent concurrency caps for Claude Code; no session default is forced. |
+| `claude-settings.json` | Coordinator and reviewer models, Code Mode flag, and per-machine subagent concurrency caps for Claude Code. |
 | `subagents/` | `worker`, `analyst`, and `reviewer` definitions for OpenCode, plus `worker` and `reviewer` for Claude Code; models are set in config. |
 | `skills/` | Vendored skills, verbatim and pinned: see `skills/UPSTREAM.md`. |
 | `install.sh` | Links into `~/.config/opencode` and, when Claude Code is installed, rules, settings and agents into `~/.claude`. |

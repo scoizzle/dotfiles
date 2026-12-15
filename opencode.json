@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode-go/deepseek-v4.1-flash",
+  "model": "claude-agent/opus",
   "small_model": "opencode-go/hy4-flash-free",
   "experimental": {
     "full_codemode": true,

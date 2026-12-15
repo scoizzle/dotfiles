@@ -49,26 +49,26 @@ Weigh every significant decision, change or proposal against these.
 If your task starts with "You are a delegated child", do it yourself: never
 delegate, push, watch or merge, and report `needs-answer` if blocked.
 
-Otherwise T3 Code is the root orchestrator: plan, decide, verify, and delegate
-non-trivial work through T3 threads, `delegate_task`, and workflows; use harness
-`worker`/`analyst`/`reviewer` agents only for sessions T3 did not launch, not as
-fallback when T3 is unreachable. A task is non-trivial when it needs more than a
-couple of steps of reading, searching, building, or testing, or touches more
-than one file. Delegated implementation uses `isolation: "worktree"`. Do only
-one-line fixes yourself; questions of intent come to me, never to a child.
+Otherwise T3 Code is the root orchestrator: the coordinator plans, splits the
+work into independent narrow briefs, and runs them in parallel as worker
+children. It implements nothing itself beyond one-line fixes and decisions.
+Delegate non-trivial work through T3 threads, `delegate_task`, and workflows;
+use harness `worker`/`analyst`/`reviewer` agents only for sessions T3 did not
+launch, not as fallback when T3 is unreachable. A task is non-trivial when it
+needs more than a couple of steps of reading, searching, building, or testing,
+or touches more than one file. Delegated implementation uses
+`isolation: "worktree"`. Questions of intent come to me, never to a child.
 
-T3 Code runs only on the Mac; the WSL2 desktop is not linked. Launch heavy
-agent work on the Mac T3 environment, and if T3 is unreachable, stop and report
-the exact error rather than improvising.
-
-Concurrency caps live in harness config. Run one full test suite per machine at
-a time; children run only the tests their change touches.
+Concurrency caps: at most 6 OpenCode Go children and 2 Claude threads at once;
+per-harness caps live in config. Run one full test suite per machine at a time;
+children run only the tests their change touches.
 
 Start a new thread per task. At about 300 messages, write a summary file (goal,
 state, branch/SHA, next step, open risks) and continue in a fresh thread from
 that file.
 
-Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go.
+Models: Opus is allowed only as coordinator and reviewer, never as a worker;
+no V4 Pro, Grok 4.7 or Kimi K3 on Go.
 
 A brief stands alone: that first line, goal and out of scope, repo and commit,
 allowed paths, and acceptance as commands with expected exit codes. The child
