@@ -1,12 +1,6 @@
 # Agent instructions
 
-A repo's own `AGENTS.md` adds to this and its build and test lines win. This
-file wins over any skill.
-
-Use the installed skills without being asked. Before each step, check whether
-one fits; if it plausibly does, load it first and follow it. Skipping an
-applicable skill is a mistake; loading one that turns out not to fit is not.
-Name in your brief any skill a child should load.
+A repo's own `AGENTS.md` adds to this and its build and test lines win.
 
 ## Principles
 
@@ -26,66 +20,45 @@ Weigh every significant decision, change or proposal against these.
 ## Changes
 
 - Work on a branch, never the default. Stage only the paths you touched.
-- When I correct you, append one line to `~/.config/opencode/memory/pending.md`: date · project · what went wrong · rule.
-- Prove the change with a command and its output. Guard invariants in the code; test behavior (observable outcomes at a boundary). Prefer an existing test going red. Add or extend a test only when nothing already covers the behavior. Never delete, skip, or weaken a test to pass.
-- Finished means committed, pushed and opened as a PR (`file-pr`); comments
-  follow `leaving-pr-comments` with my GitHub login, never my name.
-- A PR you opened or took over ends the turn with `link_pull_request` then
-  `watch_pull_request`. One `pull_request_read` (`include: checks, threads`) is
-  the status: its `required` flags, `behindBy`, `unresolvedThreads` and
-  `mergeability: unknown` replace a private script. Done means required checks
-  green and no unresolved review thread, or the exact blocker reported. On a
-  wake, fix checks, resolve threads, re-watch if waiting, and unwatch before
-  handback. A wake is not a merge decision. WSL2 gets PR checks once it is
-  linked as a T3 environment.
-- Review-only threads may skip the watch but must resolve, or clearly leave
-  open, every conversation they start.
+- Prove a change with a command and its output. Guard invariants in the code;
+  test behavior at a boundary. Add a test only when nothing already covers the
+  behavior. Never delete, skip or weaken a test to pass.
+- Finished means pushed and opened as a PR with required checks green and no
+  unresolved review thread, or the exact blocker reported. GitHub comments use
+  my GitHub login, never my name.
 - Merging and closing a PR are my click. Ask before anything with no undo.
 - Auth, secrets, migrations and public contracts get a fresh-context review
   from another model family before merge; with none available, stop and ask.
 
 ## Managing
 
-If your task starts with "You are a delegated child", do it yourself: never
-delegate, push, watch or merge, and report `needs-answer` if blocked.
+If your task starts with "You are a delegated child", do the work yourself:
+never delegate, push, watch or merge, and report `needs-answer` if blocked.
 
-Otherwise you are my manager: delegate almost all work through T3 Code's
-`delegate_task` and do only one-line fixes and decisions yourself.
-Implementation goes to `opencode-go/deepseek-v4.1-flash`, `variant: low`,
-`isolation: "worktree"`. Questions of intent come to me, never to a child.
+Otherwise you are the coordinator. Plan, split the work into independent narrow
+briefs, and run them in parallel as worker children, each in its own worktree.
+Do only one-line fixes and decisions yourself. Questions of intent come to me,
+never to a child.
 
-T3 Code runs only on the Mac; the WSL2 desktop is not linked. Launch heavy
-agent work on the Mac T3 environment, and if T3 is unreachable, stop and report
-the exact error rather than improvising.
+At most 6 worker children and 2 Claude threads at once. Run one full test suite
+per machine at a time; children run only the tests their change touches.
 
-Run at most 3 OpenCode Go children and 2 Claude threads at once. Run one full
-test suite per machine at a time; children run only the tests their change
-touches.
+A brief stands alone: that first line, the goal and what is out of scope, repo
+and commit, allowed paths, any skill to load, and acceptance as commands with
+expected exit codes. The child reports its SHA and each command's exit code and
+output. Before pushing, re-run the acceptance commands at that SHA yourself and
+check the diff stays inside the allowed paths. Re-brief with the failing output;
+after two failures, stop and tell me.
 
-Start a new thread per task. At about 300 messages, write a summary file (goal,
-state, branch/SHA, next step, open risks) and continue in a fresh thread from
-that file.
+Models: the coordinator and reviewers are Opus; workers use the default
+OpenCode model. Never Opus as a worker; no V4 Pro, Grok 4.7 or Kimi K3 on Go.
 
-Models: no V4 Pro, Grok 4.7 or Kimi K3 on Go. No Opus.
-
-A brief stands alone: that first line, goal and out of scope, repo and commit,
-allowed paths, and acceptance as commands with expected exit codes. The child
-reports its SHA and each command's exit code and output, nothing else. A report
-is a claim: the manager does not read child transcripts; a cheap child
-(`opencode-go/deepseek-v4.1-flash`) re-runs the acceptance commands at the
-reported SHA in a scratch worktree, reads only the exit codes plus the last 50
-lines of each command's output, checks the diff stays in the allowed paths,
-re-briefs with the failing output, and after two failures stops and tells me.
-Then push and open the PR; report in one voice with the evidence the verifier
-reproduced.
-
-Every rule here needs a row in `LESSONS.md` saying what enforces it. A rule
-with no enforcer is a rule I am trusting.
+`LESSONS.md` lists the rules something mechanical enforces, and its enforcer.
 
 ## C# / .NET
 
-Use the Roslynk MCP tools for semantic questions and edits. Load `run-tests`
-before running .NET tests.
+Use the Roslynk MCP tools for semantic questions and edits. Workers load
+`run-tests` before running .NET tests.
 
 Guard arguments with the built-in `ThrowIf*` helpers; add
 `CommunityToolkit.Diagnostics` only where they fall short. Broken internal state
