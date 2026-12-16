@@ -30,7 +30,7 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 try {
     Push-Location $here
     try {
-        # Run from here so another directory's global.json cannot select the SDK.
+        # Run from here so the repo's global.json selects the SDK, not the caller's.
         $mode = "native AOT"
         & $dotnet publish notify-bot.cs `
             -c Release `

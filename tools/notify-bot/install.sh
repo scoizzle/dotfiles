@@ -27,7 +27,7 @@ esac
 command -v "$dotnet_cmd" >/dev/null 2>&1 || dotnet_cmd="$HOME/.dotnet/dotnet"
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-# Run from here so another directory's global.json cannot select the SDK.
+# Run from here so the repo's global.json selects the SDK, not the caller's.
 cd "$here"
 
 rid=${1:-}
