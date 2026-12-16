@@ -64,13 +64,14 @@ Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.
 ./dotnet-install.ps1 -Channel 11.0 -Quality GA
 ```
 
-`global.json` next to the file pins SDK `11.0.101` with
-`"rollForward": "latestFeature"` and `"allowPrerelease": false` for development
-runs. It does not affect the published binary.
+The repo's root `global.json` pins SDK `11.0.101` with
+`"rollForward": "latestFeature"` and `"allowPrerelease": false` for every .NET
+tool built here, and CI installs the SDK from it. It does not affect the
+published binary.
 
-For development only, run `dotnet run --file notify-bot.cs` with
-`tools/notify-bot` as the working directory, so its `global.json` applies. Do
-not register that command with an MCP client.
+For development only, run `dotnet run --file notify-bot.cs` from inside the
+repo, so the root `global.json` applies. Do not register that command with an
+MCP client.
 
 ## Choosing the bot
 
