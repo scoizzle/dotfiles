@@ -29,6 +29,9 @@ Weigh every significant decision, change or proposal against these.
 - Merging and closing a PR are my click. Ask before anything with no undo.
 - Auth, secrets, migrations and public contracts get a fresh-context review
   from another model family before merge; with none available, stop and ask.
+- If Grok Bot started or messaged the thread, wake it with `notify_bot` when
+  you hand work back to me: `done` with the PR link when it is ready to merge,
+  `blocked` when only I can unblock it, `failed` when you give up.
 
 ## Managing
 

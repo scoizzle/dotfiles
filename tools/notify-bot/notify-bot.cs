@@ -63,16 +63,16 @@ public sealed class NotifyBotTools
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     [McpServerTool(Name = "notify_bot")]
-    [Description("Notify a Grok Bot assistant via its webhook that work finished, is blocked, failed, or has progress. " +
-        "POSTs a short summary to the assistant's authenticated webhook.")]
+    [Description("Wake the owner's Grok Bot through its authenticated webhook. Use it only in a thread Grok Bot " +
+        "started or messaged, and only from the coordinator, never from a delegated child. Call it once when you " +
+        "hand work back to the owner: done with the PR link when it is ready to merge, blocked when only the owner " +
+        "can unblock you, failed when you give up. If it fails, say so in your reply; do not retry.")]
     public static async Task<string> NotifyBot(
         [Description("Outcome: done, blocked, failed, or progress.")] NotifyStatus status,
         [Description("One or two sentences on what happened or what is needed.")] string summary,
         [Description("Optional URL with more detail, such as a pull request.")] string? link = null,
         [Description("Optional source label, such as the repo or thread name.")] string? source = null,
-        [Description("Optional bot name. When omitted, the bot is GROKBOT_BOT, then the configured default, " +
-            "then the only configured bot, then machine-level GROKBOT_WEBHOOK_URL and GROKBOT_WEBHOOK_AUTH. " +
-            "Credentials come from the environment, the OS credential store, or a 0600 config file.")] string? bot = null,
+        [Description("Optional bot name; omit it to use the configured default.")] string? bot = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(summary))
