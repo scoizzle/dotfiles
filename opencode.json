@@ -1,7 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode-go/deepseek-v4.1-flash",
-  "small_model": "opencode-go/hy4-flash-free",
+  "model": {
+    "providerID": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "variant": "low"
+  },
+  "small_model": "opencode-go/deepseek-v4.1-flash",
   "mcp": {
     "servers": {
       "roslynk": {
