@@ -1,19 +1,15 @@
 #!/bin/sh
-# Link this repo's agent config into OpenCode, and the rules into Claude Code.
+# Link this repo's agent config into OpenCode.
 #
 #   ./install.sh          link (a file or link already there is moved to a backup)
 #   ./install.sh --check  show what would change; exit 1 if anything would,
 #                         4 if a real directory sits at a destination
 #
-# AGENTS.md     -> ~/.config/opencode/AGENTS.md and ~/.claude/CLAUDE.md
+# AGENTS.md     -> ~/.config/opencode/AGENTS.md
 # opencode.json -> ~/.config/opencode/opencode.json
 # memory/       -> ~/.config/opencode/memory
-# claude-settings.json -> ~/.claude/settings.json
 # skills/<n>    -> ~/.config/opencode/skills/<n>
-# T3's Claude reviews load ~/.claude, so the rules, the subagent model cap and
-# the dotnet skill stay linked there; other links this repo put in
-# ~/.claude/skills are removed on rerun.
-# ~/.claude is used only when it exists (Claude Code is installed).
+# Links this repo previously put in ~/.claude are moved to the backup.
 # A real directory at a destination is never moved; install refuses (exit 4).
 set -eu
 
@@ -53,7 +49,6 @@ for d in "$repo"/skills/*/; do
   # a linked skills folder is replaced wholesale by realdir; skip its contents
   if [ ! -L "$oc/skills" ]; then refuse "$oc/skills/$n"; fi
 done
-if [ -d "$HOME/.claude" ]; then refuse "$HOME/.claude/CLAUDE.md"; refuse "$HOME/.claude/settings.json"; fi
 [ "$refused" -eq 0 ] || exit 4
 
 backup="$HOME/.config/dotfiles-backup-$(date +%Y%m%d-%H%M%S)"
@@ -103,6 +98,24 @@ prune() { # remove links in folder $1 that point into this repo at something gon
   done
 }
 
+retire() { # move a link this repo put in ~/.claude before Claude support was dropped
+  [ -L "$1" ] || return 0
+  case "$(readlink "$1")" in "$repo"/*) ;; *) return 0 ;; esac
+  drift=1
+  if [ "$check" -eq 1 ]; then echo "would retire $1"; return; fi
+  save "$1"
+}
+
+retire_claude() { # stop managing ~/.claude, taking only this repo's old links along
+  [ -d "$HOME/.claude" ] || return 0
+  retire "$HOME/.claude/CLAUDE.md"
+  retire "$HOME/.claude/settings.json"
+  retire "$HOME/.claude/skills"
+  if [ -d "$HOME/.claude/skills" ] && [ ! -L "$HOME/.claude/skills" ]; then
+    for l in "$HOME/.claude/skills"/*; do retire "$l"; done
+  fi
+}
+
 skills_into() { # skills_into <skills folder>
   realdir "$1"
   for d in "$repo"/skills/*/; do
@@ -118,14 +131,7 @@ link AGENTS.md "$oc/AGENTS.md"
 link opencode.json "$oc/opencode.json"
 link memory "$oc/memory"
 skills_into "$oc/skills"
-
-if [ -d "$HOME/.claude" ]; then
-  link AGENTS.md "$HOME/.claude/CLAUDE.md"
-  link claude-settings.json "$HOME/.claude/settings.json"
-  realdir "$HOME/.claude/skills"
-  link skills/dotnet "$HOME/.claude/skills/dotnet"
-  prune "$HOME/.claude/skills" all dotnet
-fi
+retire_claude
 
 if [ "$check" -eq 1 ] && [ "$drift" -eq 1 ]; then
   exit 1
