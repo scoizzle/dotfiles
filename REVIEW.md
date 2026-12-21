@@ -15,5 +15,3 @@ Rules:
   syntax/lint on `install.sh`, vendored skill checksums, and the `notify-bot`
   build, install, and smoke tests (see `.github/workflows/ci.yml`).
 - Style and naming are Nits; report at most 5 Nits.
-- Cap PR review-and-fix loops at 3 rounds. If the PR is still not ready after
-  round 3, stop and ask the owner for a decision.
