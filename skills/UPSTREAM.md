@@ -2,8 +2,8 @@
 
 Copied from upstream and pinned in `UPSTREAM.sha256`; CI runs
 `shasum -a 256 -c UPSTREAM.sha256` here. Do not edit them; put a difference in
-`AGENTS.md`. `dotnet` is this repo's own skill, not vendored, so it is not
-pinned.
+`AGENTS.md`. `dotnet` and `pr-sweep` are this repo's own skills, not vendored,
+so they are not pinned.
 
 | Skills | From | License |
 | --- | --- | --- |
