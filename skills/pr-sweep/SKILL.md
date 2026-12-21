@@ -39,7 +39,9 @@ PR low risk.
    duplicate or obsolete PRs, and score `Win size`.
 2. Run at least **1 independent fresh-context review pass from a different
    model family** for `Shipping risk`, with a `file:line` review using the
-   repo's `REVIEW.md` if present.
+   repo's `REVIEW.md` if present. Each independent reviewer's model family
+   must differ from **both** the PR author's model family (when known) **and**
+   the coordinator's model family.
 3. When additional model families are configured, run 2+ cross-family
    reviewers in parallel.
 4. **Fail closed:** if no independent reviewer from a different model family
@@ -50,13 +52,28 @@ PR low risk.
 
 ## Actions
 
-In `rank-only` mode, output the ranked table, duplicate/obsolete flags, and
-concrete `file:line` fix lists, then stop.
+In `rank-only` mode, output the ranked table with columns `PR`, `Win size`,
+`Shipping risk`, reviewer ratings, and `Action`, plus duplicate/obsolete flags
+and concrete `file:line` fix lists, then stop.
 
-In default (apply) mode:
+**Apply mode** (auto-merging unanimous low-risk PRs and closing duplicates or
+obsolete PRs) runs only when the caller explicitly asks to merge/apply, or
+when repo instructions permit agent merges. When `rank-only` is requested, or
+when `AGENTS.md` forbids agent merges without explicit authorization, stop
+after ranking and fix lists; do not merge, close, or mutate any PR or branch.
+
+In apply mode:
 
 - Auto-merge, clean up the branch, and settle threads **only** for PRs
-  unanimously rated `low` shipping risk by the full review panel.
-- Close clear duplicates or obsolete PRs, citing the superseding PR or reason.
-- For all remaining PRs (`medium` or `high` risk, or a split panel), do not
-  merge; output a concrete `file:line` fix list per PR.
+  unanimously rated `low` shipping risk by the full review panel. Gate every
+  auto-merge on:
+  - the exact reviewed head SHA (`gh pr merge --match-head-commit <sha>`),
+  - all required CI checks passing,
+  - clean mergeability, and
+  - zero unresolved review threads.
+  If any gate fails, downgrade the PR to the fix-list path instead of merging.
+- Close clear duplicates or obsolete PRs only with verifiable proof (the
+  superseding PR is already merged, or the diff is verifiably obsolete), and
+  cite that proof in the closing comment.
+- For all remaining PRs (`medium` or `high` risk, a split panel, or a failed
+  merge gate), do not merge; output a concrete `file:line` fix list per PR.
