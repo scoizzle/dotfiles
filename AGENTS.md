@@ -27,6 +27,8 @@ Weigh every significant decision, change or proposal against these.
   unresolved review thread, or the exact blocker reported. GitHub comments use
   my GitHub login, never my name.
 - Merging and closing a PR are my click. Ask before anything with no undo.
+- Stop a PR's review-and-fix loop after 3 rounds; if it is still not ready,
+  report the blocker and ask me.
 - Auth, secrets, migrations and public contracts get a fresh-context review
   from another model family before merge; with none available, stop and ask.
 - If Grok Bot started or messaged the thread, wake it with `notify_bot` when
