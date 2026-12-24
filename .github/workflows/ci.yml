@@ -47,12 +47,15 @@ jobs:
           test -x out-install/notify-bot
           test ! -e tools/notify-bot/out-install
           python tools/notify-bot/smoke.py out-install
+          # The binary just passed the smoke test; identical bytes after the
+          # forced failure prove it intact without a third smoke run.
+          before="$(shasum -a 256 out-install/notify-bot)"
           rc=0
           tools/notify-bot/install.sh not-a-real-rid || rc=$?
           echo "forced failure exit: $rc"
           test "$rc" -ne 0
           test -x out-install/notify-bot
-          python tools/notify-bot/smoke.py out-install
+          test "$(shasum -a 256 out-install/notify-bot)" = "$before"
       - name: install script and forced failure leave the binary intact (Windows)
         if: runner.os == 'Windows'
         env:
@@ -63,6 +66,9 @@ jobs:
           if (-not (Test-Path "out-install\notify-bot.exe")) { throw "installed binary missing" }
           if (Test-Path "tools\notify-bot\out-install") { throw "relative output resolved against the script folder" }
           python tools/notify-bot/smoke.py out-install
+          # The binary just passed the smoke test; identical bytes after the
+          # forced failure prove it intact without a third smoke run.
+          $before = (Get-FileHash "out-install\notify-bot.exe").Hash
           $failed = $false
           try {
             .\tools\notify-bot\install.ps1 -Runtime not-a-real-rid
@@ -71,7 +77,7 @@ jobs:
           }
           if (-not $failed) { throw "forced failure did not fail" }
           if (-not (Test-Path "out-install\notify-bot.exe")) { throw "installed binary was removed" }
-          python tools/notify-bot/smoke.py out-install
+          if ((Get-FileHash "out-install\notify-bot.exe").Hash -ne $before) { throw "installed binary changed" }
 
   ci:
     name: ci / ${{ matrix.os }}
