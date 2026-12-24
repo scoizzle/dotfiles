@@ -86,6 +86,8 @@ jobs:
         run: shellcheck -s sh install.sh
       - name: sh -n
         run: for f in install.sh; do sh -n "$f"; done
+      - name: Claude Code keeps transcripts at least 6 months (default 30 days)
+        run: python3 -c 'import json; d=json.load(open("claude-settings.json")).get("cleanupPeriodDays", 0); assert d >= 183, d; print("cleanupPeriodDays", d)'
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
       - name: install, then --check finds nothing to change
