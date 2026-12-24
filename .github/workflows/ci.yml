@@ -78,6 +78,8 @@ jobs:
           if (-not $failed) { throw "forced failure did not fail" }
           if (-not (Test-Path "out-install\notify-bot.exe")) { throw "installed binary was removed" }
           if ((Get-FileHash "out-install\notify-bot.exe").Hash -ne $before) { throw "installed binary changed" }
+          # The runner exits with $LASTEXITCODE, still the forced failure's dotnet exit code.
+          $global:LASTEXITCODE = 0
 
   ci:
     name: ci / ${{ matrix.os }}
