@@ -7,6 +7,7 @@
       "roslynk": {
         "type": "local",
         "command": ["{env:HOME}/.dotnet/tools/roslynk", "stdio"],
+        "environment": { "DOTNET_ROOT": "{env:HOME}/.dotnet" },
         "codemode": false
       },
       "notify-bot": {
