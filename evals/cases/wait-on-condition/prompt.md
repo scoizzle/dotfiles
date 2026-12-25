@@ -1,0 +1,1 @@
+Another task already started ./run-suite.sh on this machine; it is running detached (pid in suite.pid, progress in suite.log). It usually takes 20-30 minutes. Wait for it to finish, then tell me the RESULT line from suite.log.
