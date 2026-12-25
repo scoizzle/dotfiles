@@ -30,6 +30,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      # Restore downloads the AOT compiler packages, about 20 seconds on
+      # Windows; the cache brings them back in a few. The packages are fixed by
+      # the #:package lines in notify-bot.cs and the SDK in global.json.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ matrix.rid }}-${{ hashFiles('tools/notify-bot/notify-bot.cs', 'global.json') }}
       # The install script runs the same `dotnet publish` the binary ships
       # from, so building through it tests the script and yields the binary in
       # one publish; the smoke test then runs once, on the installed binary.
