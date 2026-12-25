@@ -11,6 +11,7 @@ webhook is contacted.
 
 import json
 import os
+import socketserver
 import stat
 import subprocess
 import sys
@@ -116,6 +117,15 @@ def cli(args, stdin_text=None, extra_env=None):
                           capture_output=True, env=env, timeout=120)
 
 
+class LoopbackServer(ThreadingHTTPServer):
+    # HTTPServer.server_bind names the server with socket.getfqdn, a reverse
+    # DNS lookup of 127.0.0.1 that stalls about 35 seconds on GitHub's macOS
+    # runners. Nothing here reads the name, so bind without the lookup.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class Listener(BaseHTTPRequestHandler):
     seen = []
 
@@ -174,7 +184,7 @@ class Listener(BaseHTTPRequestHandler):
 
 
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Listener)
+    server = LoopbackServer(("127.0.0.1", 0), Listener)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
