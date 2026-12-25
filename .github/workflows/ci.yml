@@ -30,14 +30,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: publish native AOT binary
-        working-directory: tools/notify-bot
-        run: dotnet publish notify-bot.cs -c Release -r ${{ matrix.rid }} -p:PublishAot=true -p:DebugType=None -o out
-      - name: assert native AOT
-        run: python -c "from pathlib import Path; import os; p=Path('tools/notify-bot/out')/('notify-bot.exe' if os.name=='nt' else 'notify-bot'); d=p.read_bytes(); assert b'hostfxr' not in d, 'publish fell back to a managed single file'; print(p, p.stat().st_size, 'bytes')"
-      - name: smoke test
-        run: python tools/notify-bot/smoke.py tools/notify-bot/out
-      - name: install script and forced failure leave the binary intact
+      # The install script runs the same `dotnet publish` the binary ships
+      # from, so building through it tests the script and yields the binary in
+      # one publish; the smoke test then runs once, on the installed binary.
+      - name: install script builds the binary
         if: runner.os != 'Windows'
         env:
           NOTIFY_BOT_OUT: out-install
@@ -46,17 +42,7 @@ jobs:
           tools/notify-bot/install.sh
           test -x out-install/notify-bot
           test ! -e tools/notify-bot/out-install
-          python tools/notify-bot/smoke.py out-install
-          # The binary just passed the smoke test; identical bytes after the
-          # forced failure prove it intact without a third smoke run.
-          before="$(shasum -a 256 out-install/notify-bot)"
-          rc=0
-          tools/notify-bot/install.sh not-a-real-rid || rc=$?
-          echo "forced failure exit: $rc"
-          test "$rc" -ne 0
-          test -x out-install/notify-bot
-          test "$(shasum -a 256 out-install/notify-bot)" = "$before"
-      - name: install script and forced failure leave the binary intact (Windows)
+      - name: install script builds the binary (Windows)
         if: runner.os == 'Windows'
         env:
           NOTIFY_BOT_OUT: out-install
@@ -65,9 +51,31 @@ jobs:
           .\tools\notify-bot\install.ps1 -Runtime ${{ matrix.rid }}
           if (-not (Test-Path "out-install\notify-bot.exe")) { throw "installed binary missing" }
           if (Test-Path "tools\notify-bot\out-install") { throw "relative output resolved against the script folder" }
-          python tools/notify-bot/smoke.py out-install
-          # The binary just passed the smoke test; identical bytes after the
-          # forced failure prove it intact without a third smoke run.
+      - name: assert native AOT
+        run: python -c "from pathlib import Path; import os; p=Path('out-install')/('notify-bot.exe' if os.name=='nt' else 'notify-bot'); d=p.read_bytes(); assert b'hostfxr' not in d, 'install fell back to a managed single file'; print(p, p.stat().st_size, 'bytes')"
+      - name: smoke test
+        run: python tools/notify-bot/smoke.py out-install
+      # The binary just passed the smoke test; identical bytes after the
+      # forced failure prove it intact without another smoke run.
+      - name: a forced install failure leaves the binary intact
+        if: runner.os != 'Windows'
+        env:
+          NOTIFY_BOT_OUT: out-install
+        run: |
+          set -eu
+          before="$(shasum -a 256 out-install/notify-bot)"
+          rc=0
+          tools/notify-bot/install.sh not-a-real-rid || rc=$?
+          echo "forced failure exit: $rc"
+          test "$rc" -ne 0
+          test -x out-install/notify-bot
+          test "$(shasum -a 256 out-install/notify-bot)" = "$before"
+      - name: a forced install failure leaves the binary intact (Windows)
+        if: runner.os == 'Windows'
+        env:
+          NOTIFY_BOT_OUT: out-install
+        run: |
+          $ErrorActionPreference = "Stop"
           $before = (Get-FileHash "out-install\notify-bot.exe").Hash
           $failed = $false
           try {
