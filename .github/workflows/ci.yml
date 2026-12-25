@@ -73,13 +73,37 @@ jobs:
           if (-not (Test-Path "out-install\notify-bot.exe")) { throw "installed binary was removed" }
           python tools/notify-bot/smoke.py out-install
 
-  ci:
-    name: ci / ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # The macOS runner queue, not the work, sets this workflow's wall time: a
+  # macOS job waits minutes for a runner at the 90th percentile where Linux
+  # waits seconds. Only install.sh and the workflow itself can behave
+  # differently on macOS (BSD userland), so a pull request that touches neither
+  # skips the macOS leg; its required check then reports success as skipped.
+  # Pushes to main always run it, and detection fails open.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.detect.outputs.macos }}
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # The merge commit and its parents: HEAD^1 is the base, so
+          # HEAD^1..HEAD is exactly what the pull request changes.
+          fetch-depth: 2
+      - id: detect
+        run: |
+          macos=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)"; then
+            printf '%s\n' "$files"
+            printf '%s\n' "$files" | grep -qE '^(install\.sh$|\.github/)' || macos=false
+          fi
+          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+
+  ci-ubuntu:
+    name: ci / ubuntu-latest
+    runs-on: ubuntu-latest
+    steps: &ci-steps
       - uses: actions/checkout@v4
       - name: shellcheck
         if: runner.os == 'Linux'
@@ -175,3 +199,11 @@ jobs:
           rc=0; HOME="$home" FORCE=1 ./install.sh --dry-run || rc=$?
           test "$rc" -eq 2
           test ! -e "$home/.config/opencode"
+
+  ci-macos:
+    name: ci / macos-latest
+    needs: changes
+    # Runs unless detection said false, so a failed detection still runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
+    runs-on: macos-latest
+    steps: *ci-steps
