@@ -32,11 +32,17 @@ jobs:
           global-json-file: global.json
       # Restore downloads the AOT compiler packages, about 20 seconds on
       # Windows; the cache brings them back in a few. The packages are fixed by
-      # the #:package lines in notify-bot.cs and the SDK in global.json.
+      # the #: directives in notify-bot.cs and the SDK in global.json, so the
+      # key ignores code edits, and a new package set starts from the last one.
+      - name: package set
+        id: packages
+        shell: bash
+        run: python -c "import hashlib, pathlib; d=[l for l in pathlib.Path('tools/notify-bot/notify-bot.cs').read_text().splitlines() if l.startswith('#:')]; print('key=' + hashlib.sha256(('\n'.join(d) + pathlib.Path('global.json').read_text()).encode()).hexdigest()[:16])" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ matrix.rid }}-${{ hashFiles('tools/notify-bot/notify-bot.cs', 'global.json') }}
+          key: nuget-${{ matrix.rid }}-${{ steps.packages.outputs.key }}
+          restore-keys: nuget-${{ matrix.rid }}-
       # The install script runs the same `dotnet publish` the binary ships
       # from, so building through it tests the script and yields the binary in
       # one publish; the smoke test then runs once, on the installed binary.
