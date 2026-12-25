@@ -98,6 +98,9 @@ def tools_list(cwd, extra_env=None):
 
 
 def tool_call(extra_env, arguments, cwd=None):
+    # Forget earlier requests, so Listener.seen[-1] is this call's request or
+    # raises IndexError when the binary sent none.
+    Listener.seen.clear()
     proc = start(cwd, extra_env)
     try:
         handshake(proc)
@@ -296,6 +299,7 @@ def main():
                 assert alpha_url_var in shown.stdout, shown.stdout
                 reply = tool_call(alpha_env, {"status": "done", "summary": "suffixed default"},
                                   hostile)
+                assert "HTTP 200" in reply, reply
                 assert Listener.seen[-1]["authorization"] == \
                     f"Bearer {suffixed_alpha}", Listener.seen[-1]
                 print("suffixed variables on only/default bot: passed")
@@ -707,9 +711,10 @@ def main():
             assert Listener.seen[-1]["authorization"] == f"Bearer {env_key}", \
                 Listener.seen[-1]
             for marker in ("__echo-full", "__echo-key", "__echo-pasted"):
-                env_echo = tool_call(dict(env, GROKBOT_WEBHOOK_URL=hook),
-                                     {"status": "failed", "summary": marker},
+                env_echo = tool_call(env, {"status": "failed", "summary": marker},
                                      hostile)
+                assert "HTTP 401" in env_echo, (marker, env_echo)
+                assert "[redacted]" in env_echo, (marker, env_echo)
                 assert env_key not in env_echo, (marker, env_echo)
             print("environment pasted-label normalization: passed")
 
@@ -866,6 +871,8 @@ def main():
                 pasted_echo = tool_call(file_env, {"status": "failed",
                                                    "summary": "__echo-pasted",
                                                    "bot": bot}, hostile)
+                assert "HTTP 401" in pasted_echo, pasted_echo
+                assert "[redacted]" in pasted_echo, pasted_echo
                 assert "FAKE-PASTED-FILE-123456" not in pasted_echo, pasted_echo
                 print("stored pasted-label value used without re-entry: passed")
         finally:
