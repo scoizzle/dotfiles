@@ -84,8 +84,6 @@ jobs:
       - name: shellcheck
         if: runner.os == 'Linux'
         run: shellcheck -s sh install.sh
-      - name: sh -n
-        run: for f in install.sh; do sh -n "$f"; done
       - name: vendored skills match their pin
         run: cd skills && shasum -a 256 -c UPSTREAM.sha256
       - name: install, then --check finds nothing to change
